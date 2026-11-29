@@ -48,6 +48,27 @@ cd ~/Easy_document && aws sts get-caller-identity --query Account --output text
 
 두 번째 명령이 출력하는 12자리 숫자가 **계정 번호(ACCOUNT_ID)** 입니다. 메모해 두세요.
 
+### 0-4. 이름 접두사 정하기
+학교·회사에서 받은 계정은 **"리소스 이름은 내 사용자 이름으로 시작해야 한다"** 같은 규칙이 걸려 있는 경우가 많습니다.
+규칙을 어기면 `explicit deny in an identity-based policy` 오류가 납니다. 이 안내서의 모든 이름은 `{접두사}easydoc-…` 모양이고,
+`{접두사}`에 그 규칙에 맞는 값을 넣습니다.
+
+- 학교 계정 예: 사용자 이름이 `sgu-000000`이면 접두사는 `sgu-000000-` (끝에 `-` 포함)
+- 이름 규칙이 없는 개인 계정이면 접두사 없이 씁니다. 단, S3 버킷 이름은 전 세계에서 하나뿐이어야 하므로 계정 번호를 붙입니다(아래 두 번째 줄).
+
+CloudShell에서 한 번만 실행하면, 이후 명령과 설정 파일이 이 값을 자동으로 씁니다(CloudShell을 다시 열어도 유지됨).
+
+```bash
+echo 'export PREFIX=여기에_사용자이름-' >> ~/.bashrc && source ~/.bashrc && echo "접두사: $PREFIX"
+```
+
+```bash
+# 이름 규칙이 없는 개인 계정일 때만
+echo "export PREFIX= BUCKET_NAME=easydoc-uploads-$(aws sts get-caller-identity --query Account --output text)" >> ~/.bashrc && source ~/.bashrc
+```
+
+아래 표에 나오는 이름은 모두 `{접두사}`를 붙여서 만드세요. 예: `{접두사}easydoc-app` → `sgu-000000-easydoc-app`.
+
 ---
 
 ## 1단계. S3: 사진 임시 보관함
@@ -57,13 +78,19 @@ cd ~/Easy_document && aws sts get-caller-identity --query Account --output text
 
 | 항목 | 값 |
 | --- | --- |
-| 버킷 이름 | `easydoc-uploads-계정번호` (예: `easydoc-uploads-123456789012`) |
+| 버킷 이름 | `{접두사}easydoc-uploads` (예: `sgu-000000-easydoc-uploads`) |
 | 객체 소유권 | ACL 비활성화됨 |
 | 퍼블릭 액세스 차단 | **모두 차단** (기본값 그대로) |
 | 버전 관리 | 비활성화 |
 | 기본 암호화 | SSE-S3 (기본값) |
 
 ### 1-2. 하루 뒤 자동 삭제 (수명 주기 규칙)
+> 이 규칙은 **분석하려고 잠깐 올리는 복사본(`uploads/`)에만** 걸립니다. 원본 보관과는 별개입니다.
+> - 1주차: 원본은 사용자 기기(보관함)에 저장됩니다. `uploads/`의 사진은 분석 직후 Lambda가 바로 지우고, 이 규칙은 그때 못 지운 찌꺼기만 치웁니다.
+> - 3주차(로그인 후): 원본은 `originals/{사용자}/`에 **사용자가 지울 때까지** 보관합니다. 이 규칙의 범위(`uploads/`) 밖이라 지워지지 않습니다.
+>
+> 그러니 **범위를 반드시 접두사 `uploads/`로 지정**하세요. "모든 객체에 적용"을 고르면 안 됩니다.
+
 버킷 → **관리** 탭 → **수명 주기 규칙 생성**
 
 | 항목 | 값 |
@@ -94,7 +121,7 @@ cat infra/console/s3-cors.json
 ✅ 확인 (CloudShell):
 
 ```bash
-B=easydoc-uploads-$(aws sts get-caller-identity --query Account --output text); aws s3api get-public-access-block --bucket $B && aws s3api get-bucket-lifecycle-configuration --bucket $B && aws s3api get-bucket-cors --bucket $B
+B=${BUCKET_NAME:-${PREFIX}easydoc-uploads}; aws s3api get-public-access-block --bucket $B && aws s3api get-bucket-lifecycle-configuration --bucket $B && aws s3api get-bucket-cors --bucket $B
 ```
 
 세 결과가 모두 나오고, 퍼블릭 액세스 차단 네 값이 모두 `true`이면 통과입니다.
@@ -108,7 +135,7 @@ B=easydoc-uploads-$(aws sts get-caller-identity --query Account --output text); 
 
 | 항목 | 값 |
 | --- | --- |
-| 테이블 이름 | `easydoc-app` |
+| 테이블 이름 | `{접두사}easydoc-app` |
 | 파티션 키 | `PK` (문자열) |
 | 정렬 키 | `SK` (문자열) |
 | 테이블 설정 | **설정 사용자 지정** → 용량 모드 **온디맨드** |
@@ -121,7 +148,7 @@ B=easydoc-uploads-$(aws sts get-caller-identity --query Account --output text); 
 ✅ 확인:
 
 ```bash
-aws dynamodb describe-time-to-live --table-name easydoc-app
+aws dynamodb describe-time-to-live --table-name ${PREFIX}easydoc-app
 ```
 
 `"TimeToLiveStatus": "ENABLED"`(또는 `ENABLING`), `"AttributeName": "ttl"`이면 통과입니다.
@@ -138,7 +165,7 @@ aws dynamodb describe-time-to-live --table-name easydoc-app
 | 항목 | 값 |
 | --- | --- |
 | 유형 | 표준 |
-| 이름 | `easydoc-analysis-dlq` |
+| 이름 | `{접두사}easydoc-analysis-dlq` |
 | 메시지 보존 기간 | 4일 |
 | 암호화 | SSE-SQS (기본값) |
 
@@ -148,10 +175,10 @@ aws dynamodb describe-time-to-live --table-name easydoc-app
 | 항목 | 값 | 이유 |
 | --- | --- | --- |
 | 유형 | 표준 | |
-| 이름 | `easydoc-analysis` | |
+| 이름 | `{접두사}easydoc-analysis` | |
 | 표시 제한 시간 | **6분** (360초) | 작업자 제한 시간(5분)보다 길어야 처리 중인 작업이 다시 나오지 않음 |
 | 메시지 보존 기간 | **1시간** | 그보다 오래 기다린 작업은 화면이 이미 포기함 |
-| 배달 못한 편지 대기열 | 활성화 → `easydoc-analysis-dlq`, **최대 수신 수 `1`** | 실패해도 다시 시도하지 않음(중복 과금 방지) |
+| 배달 못한 편지 대기열 | 활성화 → `{접두사}easydoc-analysis-dlq`, **최대 수신 수 `1`** | 실패해도 다시 시도하지 않음(중복 과금 방지) |
 | 암호화 | SSE-SQS | |
 
 생성 후 대기열 화면의 **URL**을 메모해 둡니다(5단계에서 씀).
@@ -159,7 +186,7 @@ aws dynamodb describe-time-to-live --table-name easydoc-app
 ✅ 확인:
 
 ```bash
-aws sqs get-queue-attributes --queue-url $(aws sqs get-queue-url --queue-name easydoc-analysis --query QueueUrl --output text) --attribute-names VisibilityTimeout MessageRetentionPeriod RedrivePolicy
+aws sqs get-queue-attributes --queue-url $(aws sqs get-queue-url --queue-name ${PREFIX}easydoc-analysis --query QueueUrl --output text) --attribute-names VisibilityTimeout MessageRetentionPeriod RedrivePolicy
 ```
 
 `VisibilityTimeout` 360, `MessageRetentionPeriod` 3600, `RedrivePolicy`에 `maxReceiveCount":1`이면 통과입니다.
@@ -197,24 +224,27 @@ cd ~/Easy_document/backend && npm ci && npm run package && ls dist/*.zip
 
 | 함수 이름 | 핸들러 | 메모리 | 제한 시간 | 권한 파일 |
 | --- | --- | --- | --- | --- |
-| `easydoc-uploads` | `uploads.handler` | 256MB | 10초 | `uploads-policy.json` |
-| `easydoc-start-analysis` | `startAnalysis.handler` | 256MB | 10초 | `start-analysis-policy.json` |
-| `easydoc-get-analysis` | `getAnalysis.handler` | 256MB | 10초 | `get-analysis-policy.json` |
-| `easydoc-analysis-worker` | `worker.handler` | **1024MB** | **5분** | `worker-policy.json` |
+| `{접두사}easydoc-uploads` | `uploads.handler` | 256MB | 10초 | `uploads-policy.json` |
+| `{접두사}easydoc-start-analysis` | `startAnalysis.handler` | 256MB | 10초 | `start-analysis-policy.json` |
+| `{접두사}easydoc-get-analysis` | `getAnalysis.handler` | 256MB | 10초 | `get-analysis-policy.json` |
+| `{접두사}easydoc-analysis-worker` | `worker.handler` | **1024MB** | **5분** | `worker-policy.json` |
 
 ### 5-1. 함수마다 할 일 (네 번 반복)
 1. **함수 생성** (위 공통 값 + 이름)
 2. **코드 올리기**
    - 방법 A (CloudShell):
      ```bash
-     cd ~/Easy_document/backend && aws lambda update-function-code --function-name easydoc-uploads --zip-file fileb://dist/uploads.zip --query LastUpdateStatus
+     cd ~/Easy_document/backend && aws lambda update-function-code --function-name ${PREFIX}easydoc-uploads --zip-file fileb://dist/uploads.zip --query LastUpdateStatus
      ```
-     (함수 이름과 zip 이름을 바꿔 가며 네 번)
+     (함수 이름과 zip 이름을 바꿔 가며 네 번. 네 함수를 모두 만든 뒤라면 아래 한 줄로 한꺼번에 올릴 수도 있습니다)
+     ```bash
+     cd ~/Easy_document/backend && for f in uploads:uploads start-analysis:startAnalysis get-analysis:getAnalysis analysis-worker:worker; do aws lambda update-function-code --function-name ${PREFIX}easydoc-${f%%:*} --zip-file fileb://dist/${f##*:}.zip --query FunctionName --output text; done
+     ```
    - 방법 B (콘솔): **코드** 탭 → **업로드 위치** → .zip 파일
 3. **핸들러 바꾸기**: **코드** 탭 아래 **런타임 설정** → 편집 → 핸들러를 표의 값으로 (기본값 `index.handler`가 아님에 주의)
 4. **메모리·제한 시간**: **구성** 탭 → **일반 구성** → 편집
 5. **환경 변수**: **구성** 탭 → **환경 변수** → 편집 (아래 5-2 표)
-6. **권한 추가**: **구성** 탭 → **권한** → 역할 이름 클릭(IAM으로 이동) → **권한 추가** → **인라인 정책 생성** → **JSON** → 아래 명령 출력 붙여넣기 → 정책 이름 `easydoc-access`
+6. **권한 추가**: **구성** 탭 → **권한** → 역할 이름 클릭(IAM으로 이동) → **권한 추가** → **인라인 정책 생성** → **JSON** → 아래 명령 출력 붙여넣기 → 정책 이름 `{접두사}easydoc-access`
 
    ```bash
    cd ~/Easy_document && bash infra/console/fill.sh infra/console/uploads-policy.json
@@ -228,44 +258,44 @@ cd ~/Easy_document/backend && npm ci && npm run package && ls dist/*.zip
 
 | 함수 | 키 | 값 |
 | --- | --- | --- |
-| 모두 | `TABLE_NAME` | `easydoc-app` |
+| 모두 | `TABLE_NAME` | `{접두사}easydoc-app` |
 | 모두 | `ALLOWED_ORIGINS` | `https://torgeleli22-lang.github.io,http://localhost:5173` |
-| uploads, worker | `UPLOAD_BUCKET` | `easydoc-uploads-계정번호` |
-| start-analysis | `QUEUE_URL` | `https://sqs.ap-northeast-2.amazonaws.com/계정번호/easydoc-analysis` |
+| uploads, worker | `UPLOAD_BUCKET` | `{접두사}easydoc-uploads` |
+| start-analysis | `QUEUE_URL` | `https://sqs.ap-northeast-2.amazonaws.com/계정번호/{접두사}easydoc-analysis` |
 | start-analysis | `DAILY_ANALYSIS_LIMIT` | `100` |
 | worker | `MODEL_ID` | `anthropic.claude-opus-5` |
 | worker | `FALLBACK_MODEL_ID` | `anthropic.claude-opus-4-8` |
 
 ### 5-3. 작업자에 대기열 연결
-`easydoc-analysis-worker` → **트리거 추가** → **SQS**
+`{접두사}easydoc-analysis-worker` → **트리거 추가** → **SQS**
 
 | 항목 | 값 | 이유 |
 | --- | --- | --- |
-| SQS 대기열 | `easydoc-analysis` | |
+| SQS 대기열 | `{접두사}easydoc-analysis` | |
 | 배치 크기 | `1` | 문서 하나씩 처리 |
 | 최대 동시성 | `3` | 동시에 도는 AI 호출 수 = 비용 상한 |
 
 "권한이 없다"는 오류가 나면 worker 인라인 정책(SQS 읽기 권한)을 먼저 넣었는지 확인하세요.
 
 ### 5-4. 로그 보관 기간
-함수를 한 번 실행하면 **CloudWatch** → **로그 그룹**에 `/aws/lambda/easydoc-…`가 생깁니다. 각각 → **작업** → **보존 설정 편집** → **2주(14일)**. 기본값은 "만료 없음"이라 계속 쌓입니다.
+함수를 한 번 실행하면 **CloudWatch** → **로그 그룹**에 `/aws/lambda/{접두사}easydoc-…`가 생깁니다. 각각 → **작업** → **보존 설정 편집** → **2주(14일)**. 기본값은 "만료 없음"이라 계속 쌓입니다.
 
 ✅ 확인: 콘솔 **테스트** 탭에서 이벤트를 만들어 실행합니다. 아직 API Gateway가 없어도 Lambda만으로 서버 전체를 시험할 수 있습니다.
 
-1. `easydoc-get-analysis`에 아래 이벤트 → **404 "점검 결과를 찾을 수 없어요"** 가 나오면 DynamoDB 권한까지 정상입니다(403이나 500이면 권한·환경 변수 확인).
+1. `{접두사}easydoc-get-analysis`에 아래 이벤트 → **404 "점검 결과를 찾을 수 없어요"** 가 나오면 DynamoDB 권한까지 정상입니다(403이나 500이면 권한·환경 변수 확인).
    ```json
    {"headers":{"origin":"https://torgeleli22-lang.github.io"},"pathParameters":{"id":"00000000-0000-4000-8000-000000000000"}}
    ```
-2. `easydoc-uploads`에 아래 이벤트 → **200**과 `uploadId`, `slots`
+2. `{접두사}easydoc-uploads`에 아래 이벤트 → **200**과 `uploadId`, `slots`
    ```json
    {"headers":{"origin":"https://torgeleli22-lang.github.io"},"body":"{\"contentTypes\":[\"image/jpeg\"]}"}
    ```
-3. `easydoc-start-analysis`에 아래 이벤트 → **202**와 `id` (응답의 `id`를 복사)
+3. `{접두사}easydoc-start-analysis`에 아래 이벤트 → **202**와 `id` (응답의 `id`를 복사)
    ```json
    {"headers":{"origin":"https://torgeleli22-lang.github.io"},"body":"{\"kind\":\"text\",\"text\":\"신청서 제출 마감은 2026년 12월 10일입니다. 기한을 넘기면 접수되지 않습니다.\"}"}
    ```
-4. 30초~1분 뒤, 1번 이벤트의 `id`를 3번에서 받은 값으로 바꿔 `easydoc-get-analysis`를 다시 실행 → `"status":"done"`과 분석 결과
-   - `"status":"failed"`면 메시지를 보고, `easydoc-analysis-worker`의 CloudWatch 로그에서 `bedrock error`를 찾으세요. Bedrock 권한·모델 신청 문제일 가능성이 큽니다.
+4. 30초~1분 뒤, 1번 이벤트의 `id`를 3번에서 받은 값으로 바꿔 `{접두사}easydoc-get-analysis`를 다시 실행 → `"status":"done"`과 분석 결과
+   - `"status":"failed"`면 메시지를 보고, `{접두사}easydoc-analysis-worker`의 CloudWatch 로그에서 `bedrock error`를 찾으세요. Bedrock 권한·모델 신청 문제일 가능성이 큽니다.
 
 이 4번까지 통과하면 **AI 분석이 실제로 동작하는 것**입니다.
 
@@ -274,7 +304,7 @@ cd ~/Easy_document/backend && npm ci && npm run package && ls dist/*.zip
 ## 6단계. API Gateway: 서버 주소
 
 ### 6-1. API와 경로 만들기
-**API Gateway** → **API 생성** → **REST API** → 구축 → 새 API, 이름 `easydoc-api`, 엔드포인트 유형 **지역**
+**API Gateway** → **API 생성** → **REST API** → 구축 → 새 API, 이름 `{접두사}easydoc-api`, 엔드포인트 유형 **지역**
 
 리소스 만들기 (**리소스 생성**):
 
@@ -288,9 +318,9 @@ cd ~/Easy_document/backend && npm ci && npm run package && ls dist/*.zip
 
 | 리소스 | 메서드 | 통합 유형 | Lambda 프록시 통합 | 함수 |
 | --- | --- | --- | --- | --- |
-| `/uploads` | POST | Lambda 함수 | **켜기** | `easydoc-uploads` |
-| `/analyses` | POST | Lambda 함수 | **켜기** | `easydoc-start-analysis` |
-| `/analyses/{id}` | GET | Lambda 함수 | **켜기** | `easydoc-get-analysis` |
+| `/uploads` | POST | Lambda 함수 | **켜기** | `{접두사}easydoc-uploads` |
+| `/analyses` | POST | Lambda 함수 | **켜기** | `{접두사}easydoc-start-analysis` |
+| `/analyses/{id}` | GET | Lambda 함수 | **켜기** | `{접두사}easydoc-get-analysis` |
 
 "API Gateway에 Lambda 호출 권한을 추가할까요?"가 나오면 확인을 누릅니다.
 
@@ -376,26 +406,26 @@ curl -s -o /dev/null -w '%{http_code}\n' "$API/analyses/00000000-0000-4000-8000-
 ## 7단계. 감시와 알림
 
 ### 7-1. 알림 받을 곳 (SNS)
-**SNS** → **주제** → 생성 → 표준, 이름 `easydoc-alerts` → **구독 생성** → 프로토콜 이메일, 내 이메일 → 받은 메일의 **Confirm subscription** 클릭
+**SNS** → **주제** → 생성 → 표준, 이름 `{접두사}easydoc-alerts` → **구독 생성** → 프로토콜 이메일, 내 이메일 → 받은 메일의 **Confirm subscription** 클릭
 
 ### 7-2. 알람 4개
 콘솔(**CloudWatch** → **경보** → **경보 생성**)로 만들어도 되고, 아래 명령으로 한 번에 만들어도 됩니다.
 
 | 알람 | 지표 | 조건 |
 | --- | --- | --- |
-| 처리 못 한 작업 | SQS `easydoc-analysis-dlq` · ApproximateNumberOfMessagesVisible | 5분 최대 ≥ 1 |
-| 작업자 오류 | Lambda `easydoc-analysis-worker` · Errors | 5분 합계 ≥ 1 |
-| 서버 오류 | API Gateway `easydoc-api` · 5XXError | 5분 합계 ≥ 5 |
-| 호출 급증 | API Gateway `easydoc-api` · Count | 5분 합계 ≥ 600 |
+| 처리 못 한 작업 | SQS `{접두사}easydoc-analysis-dlq` · ApproximateNumberOfMessagesVisible | 5분 최대 ≥ 1 |
+| 작업자 오류 | Lambda `{접두사}easydoc-analysis-worker` · Errors | 5분 합계 ≥ 1 |
+| 서버 오류 | API Gateway `{접두사}easydoc-api` · 5XXError | 5분 합계 ≥ 5 |
+| 호출 급증 | API Gateway `{접두사}easydoc-api` · Count | 5분 합계 ≥ 600 |
 
 ```bash
-TOPIC=$(aws sns list-topics --query "Topics[?ends_with(TopicArn, ':easydoc-alerts')].TopicArn" --output text)
+TOPIC=$(aws sns list-topics --query "Topics[?ends_with(TopicArn, ':${PREFIX}easydoc-alerts')].TopicArn" --output text)
 alarm() { aws cloudwatch put-metric-alarm --alarm-name "$1" --namespace "$2" --metric-name "$3" --dimensions "$4" --statistic "$5" --period 300 --evaluation-periods 1 --threshold "$6" --comparison-operator GreaterThanOrEqualToThreshold --treat-missing-data notBreaching --alarm-actions "$TOPIC"; }
-alarm easydoc-dead-letter AWS/SQS ApproximateNumberOfMessagesVisible Name=QueueName,Value=easydoc-analysis-dlq Maximum 1
-alarm easydoc-worker-errors AWS/Lambda Errors Name=FunctionName,Value=easydoc-analysis-worker Sum 1
-alarm easydoc-api-5xx AWS/ApiGateway 5XXError Name=ApiName,Value=easydoc-api Sum 5
-alarm easydoc-api-spike AWS/ApiGateway Count Name=ApiName,Value=easydoc-api Sum 600
-aws cloudwatch describe-alarms --alarm-name-prefix easydoc --query 'MetricAlarms[].[AlarmName,StateValue]' --output table
+alarm ${PREFIX}easydoc-dead-letter AWS/SQS ApproximateNumberOfMessagesVisible Name=QueueName,Value=${PREFIX}easydoc-analysis-dlq Maximum 1
+alarm ${PREFIX}easydoc-worker-errors AWS/Lambda Errors Name=FunctionName,Value=${PREFIX}easydoc-analysis-worker Sum 1
+alarm ${PREFIX}easydoc-api-5xx AWS/ApiGateway 5XXError Name=ApiName,Value=${PREFIX}easydoc-api Sum 5
+alarm ${PREFIX}easydoc-api-spike AWS/ApiGateway Count Name=ApiName,Value=${PREFIX}easydoc-api Sum 600
+aws cloudwatch describe-alarms --alarm-name-prefix ${PREFIX}easydoc --query 'MetricAlarms[].[AlarmName,StateValue]' --output table
 ```
 
 ### 7-3. 예산
@@ -420,6 +450,7 @@ aws cloudwatch describe-alarms --alarm-name-prefix easydoc --query 'MetricAlarms
 
 | 증상 | 먼저 볼 곳 |
 | --- | --- |
+| 무엇을 만들든 `explicit deny in an identity-based policy` | 이름 규칙(0-4). 접두사를 붙였는지, `echo $PREFIX`가 비어 있지 않은지 |
 | Lambda 테스트에서 500 `서버에 문제가 생겼어요` | 그 함수의 CloudWatch 로그. `환경 변수 …이(가) 없습니다`면 5-2 확인 |
 | `AccessDeniedException` | 오류 메시지의 동작 이름(`dynamodb:PutItem` 등)이 그 함수의 인라인 정책에 있는지, 계정 번호가 맞는지 |
 | 분석이 `failed`, 로그에 `bedrock error` 403 | 0-2 모델 신청 상태. 오류에 나온 동작 이름이 `bedrock-mantle:CreateInference`와 다르면 그 이름을 Claude에게 알려 주세요 |

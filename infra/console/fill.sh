@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
-# 설정 파일의 ACCOUNT_ID 자리에 내 AWS 계정 번호를 채워서 화면에 출력합니다.
+# 설정 파일의 자리표시자를 내 값으로 채워서 화면에 출력합니다.
+#   ACCOUNT_ID  → 내 AWS 계정 번호 (자동으로 알아냄)
+#   PREFIX      → 리소스 이름 앞에 붙일 접두사 (환경 변수 PREFIX, 예: export PREFIX=sgu-000000-)
+#   BUCKET_NAME → S3 버킷 이름 (기본: ${PREFIX}easydoc-uploads, 환경 변수 BUCKET_NAME으로 바꿀 수 있음)
+#
 # CloudShell에서:  bash infra/console/fill.sh infra/console/worker-policy.json
 set -euo pipefail
+: "${PREFIX?먼저 접두사를 정하세요. 예: export PREFIX=sgu-000000-   (이름 규칙이 없는 계정이면 export PREFIX=)}"
 account_id=$(aws sts get-caller-identity --query Account --output text)
-sed "s/ACCOUNT_ID/${account_id}/g" "$1"
+bucket_name="${BUCKET_NAME:-${PREFIX}easydoc-uploads}"
+sed -e "s/BUCKET_NAME/${bucket_name}/g" -e "s/ACCOUNT_ID/${account_id}/g" -e "s/PREFIX/${PREFIX}/g" "$1"

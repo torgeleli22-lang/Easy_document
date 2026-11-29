@@ -5,13 +5,13 @@
       "Sid": "WriteJobAndDailyCounter",
       "Effect": "Allow",
       "Action": ["dynamodb:PutItem", "dynamodb:UpdateItem"],
-      "Resource": "arn:aws:dynamodb:ap-northeast-2:ACCOUNT_ID:table/easydoc-app"
+      "Resource": "arn:aws:dynamodb:ap-northeast-2:ACCOUNT_ID:table/PREFIXeasydoc-app"
     },
     {
       "Sid": "EnqueueAnalysis",
       "Effect": "Allow",
       "Action": "sqs:SendMessage",
-      "Resource": "arn:aws:sqs:ap-northeast-2:ACCOUNT_ID:easydoc-analysis"
+      "Resource": "arn:aws:sqs:ap-northeast-2:ACCOUNT_ID:PREFIXeasydoc-analysis"
     }
   ]
 }
