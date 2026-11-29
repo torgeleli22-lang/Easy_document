@@ -254,29 +254,52 @@ details.deadline-group > summary {
   gap: 2px;
 }
 
-/* 좌우로 끌어 넘기는 창. 이전·이번·다음 달 세 장이 가로로 놓이고, 보이는 건 가운데 한 장입니다.
-   세로 스크롤은 브라우저에 맡기고(pan-y) 가로 움직임만 받습니다. */
-.month__viewport {
+/* 달들을 위아래로 이어 붙인 스크롤 영역. 휠·트랙패드·손가락으로 넘깁니다.
+   안쪽 끝까지 스크롤해도 페이지 전체가 덩달아 밀리지 않게 막습니다. */
+/* 요일 줄도 스크롤바 자리만큼 비워 두어 아래 날짜 칸과 열을 맞춥니다 */
+.month__weekdays {
   overflow: hidden;
-  touch-action: pan-y;
-  user-select: none;
-  -webkit-user-select: none;
-  cursor: grab;
+  scrollbar-gutter: stable;
 }
 
-.month__viewport.is-dragging {
-  cursor: grabbing;
+.month__scroller {
+  /* 달 위치(offsetTop)를 이 영역 기준으로 재기 위해 기준 요소로 만듭니다 */
+  position: relative;
+  height: 26rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 
-.month__track {
-  display: flex;
-  width: 300%;
-  will-change: transform;
+@media (min-width: 40rem) {
+  .month__scroller {
+    height: 38rem;
+  }
 }
 
-.month__track > .month__grid {
-  flex: 0 0 calc(100% / 3);
-  padding: 0 2px;
+.month__scroller:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.month__section {
+  padding-bottom: var(--space-4);
+}
+
+.month__section-label {
+  padding: var(--space-2) var(--space-1);
+  font-size: var(--font-size-sm);
+  color: var(--color-navy-700);
+}
+
+.month__blank {
+  min-height: 3.25rem;
+}
+
+@media (min-width: 40rem) {
+  .month__blank {
+    min-height: 5.5rem;
+  }
 }
 
 .month__hint {

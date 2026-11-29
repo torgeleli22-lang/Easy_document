@@ -1,17 +1,15 @@
-import { useCallback, useMemo, useRef, useState, type PointerEvent, type WheelEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ScheduleItem } from '@/lib/archive';
 import { daysUntil, toIso, todayIso } from '@/lib/date';
 
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 
-/** 이만큼(달력 폭 대비) 끌거나 */
-const SWIPE_DISTANCE = 0.2;
-/** 이 속도(px/ms)보다 빠르게 튕기면 다음 달로 넘어갑니다 */
-const SWIPE_VELOCITY = 0.4;
-/** 손가락이 이만큼 움직인 뒤에야 가로 끌기인지 세로 스크롤인지 정합니다 */
-const DRAG_SLOP = 8;
-/** 트랙패드 가로 스크롤을 이만큼 모으면 한 달 넘깁니다 */
-const WHEEL_STEP = 80;
+/** 처음에 그려 둘 범위 (오늘이 든 달 기준 앞뒤 개월 수) */
+const INITIAL_RANGE = 6;
+/** 끝에 가까워지면 한 번에 더 붙일 개월 수 */
+const EXTEND_BY = 6;
+/** 위·아래 끝에서 이만큼(px) 안으로 들어오면 달을 더 붙입니다 */
+const EDGE = 400;
 
 interface Props {
   items: ScheduleItem[];
@@ -22,37 +20,34 @@ interface Props {
 const firstOfMonth = (date: Date) => new Date(date.getFullYear(), date.getMonth(), 1);
 const addMonths = (date: Date, months: number) =>
   new Date(date.getFullYear(), date.getMonth() + months, 1);
+const monthKey = (date: Date) => toIso(date).slice(0, 7);
+const monthLabel = (date: Date) => `${date.getFullYear()}년 ${date.getMonth() + 1}월`;
 
 function prefersReducedMotion(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
 /**
- * 달력. 좌우로 끌어서(손가락·마우스) 이전 달과 다음 달로 넘깁니다.
+ * 달력. 달들을 위아래로 이어 붙여 두고, 마우스 휠·트랙패드·손가락으로 스크롤해서 넘깁니다.
  *
- * 이전·이번·다음 달 세 장을 나란히 그려 두고 끄는 만큼 따라 움직이게 해서,
- * 옆 달이 미리 보이는 휴대폰 달력과 같은 느낌을 줍니다. 위아래 스크롤은 막지 않습니다.
- * 버튼·키보드(PageUp/PageDown)로도 넘길 수 있습니다.
+ * 맨 위 제목은 지금 보고 있는 달을 따라 바뀌고, 위·아래 끝에 가까워지면 앞뒤 달을 더 그려서
+ * 끝없이 이어집니다. 버튼(이전 달·다음 달·오늘)은 그 달로 부드럽게 스크롤합니다.
  */
 export function MonthCalendar({ items, selectedDate, onSelect }: Props) {
-  const [cursor, setCursor] = useState(() => firstOfMonth(new Date()));
-  /** 끄는 중인 거리(px) */
-  const [dragX, setDragX] = useState(0);
-  /** 손을 뗀 뒤 넘어가는 방향. 애니메이션이 끝나면 null */
-  const [settling, setSettling] = useState<-1 | 0 | 1 | null>(null);
+  const thisMonth = useMemo(() => firstOfMonth(new Date()), []);
+  /** 그려 둔 범위: thisMonth 기준 [from, to] 개월 */
+  const [range, setRange] = useState({ from: -INITIAL_RANGE, to: INITIAL_RANGE });
+  const [visible, setVisible] = useState(thisMonth);
 
-  const viewportRef = useRef<HTMLDivElement>(null);
-  const drag = useRef<{
-    id: number;
-    startX: number;
-    startY: number;
-    horizontal: boolean;
-    lastX: number;
-    lastTime: number;
-    velocity: number;
-  } | null>(null);
-  const suppressClick = useRef(false);
-  const wheel = useRef(0);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const sectionRefs = useRef(new Map<string, HTMLElement>());
+  /** 위에 달을 붙이기 직전의 전체 높이. 붙인 뒤 그만큼 스크롤을 내려 보던 자리를 지킵니다 */
+  const prependFrom = useRef<number | null>(null);
+  /**
+   * 버튼으로 이동하는 부드러운 스크롤이 진행 중인지.
+   * 그동안 달을 붙이면 스크롤 위치를 고치느라 이동이 중간에 끊기므로 잠시 멈춥니다.
+   */
+  const jumping = useRef(false);
   const today = todayIso();
 
   const byDate = useMemo(() => {
@@ -64,124 +59,97 @@ export function MonthCalendar({ items, selectedDate, onSelect }: Props) {
     return map;
   }, [items]);
 
-  /** 애니메이션이 끝나면 실제로 달을 바꾸고 제자리(가운데 장)로 돌립니다 */
-  const finish = useCallback((direction: -1 | 0 | 1) => {
-    if (direction !== 0) setCursor((current) => addMonths(current, direction));
-    setDragX(0);
-    setSettling(null);
-  }, []);
-
-  const go = useCallback(
-    (direction: -1 | 0 | 1) => {
-      if (settling !== null) return;
-      if (prefersReducedMotion()) {
-        finish(direction);
-        return;
-      }
-      setSettling(direction);
-    },
-    [settling, finish],
+  const months = useMemo(
+    () =>
+      Array.from({ length: range.to - range.from + 1 }, (_, index) =>
+        addMonths(thisMonth, range.from + index),
+      ),
+    [range, thisMonth],
   );
 
-  // ── 끌기 ──────────────────────────────────────────────
-
-  const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (settling !== null) return;
-    if (event.pointerType === 'mouse' && event.button !== 0) return;
-    drag.current = {
-      id: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      horizontal: false,
-      lastX: event.clientX,
-      lastTime: event.timeStamp,
-      velocity: 0,
-    };
-  };
-
-  const handlePointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    const state = drag.current;
-    if (!state || state.id !== event.pointerId) return;
-    const dx = event.clientX - state.startX;
-    const dy = event.clientY - state.startY;
-
-    if (!state.horizontal) {
-      if (Math.abs(dy) > DRAG_SLOP && Math.abs(dy) > Math.abs(dx)) {
-        drag.current = null; // 세로 스크롤로 보고 놓아 줍니다
-        return;
-      }
-      if (Math.abs(dx) <= DRAG_SLOP) return;
-      state.horizontal = true;
-      viewportRef.current?.setPointerCapture(event.pointerId);
+  const scrollToMonth = useCallback((month: Date, smooth: boolean) => {
+    const scroller = scrollerRef.current;
+    const section = sectionRefs.current.get(monthKey(month));
+    if (!scroller || !section) return;
+    // 멀리(화면 세 개 넘게) 갈 때는 바로 이동합니다. 몇 달을 천천히 흘러가면 답답하고 도착도 늦습니다.
+    const far = Math.abs(section.offsetTop - scroller.scrollTop) > scroller.clientHeight * 3;
+    const animate = smooth && !far && !prefersReducedMotion();
+    if (animate) {
+      jumping.current = true;
+      const done = () => {
+        if (!jumping.current) return;
+        jumping.current = false;
+        scroller.dispatchEvent(new Event('scroll')); // 멈춘 자리 기준으로 제목·달 붙이기를 다시 맞춤
+      };
+      scroller.addEventListener('scrollend', done, { once: true });
+      window.setTimeout(done, 1000); // scrollend를 모르는 브라우저를 위한 대비
     }
+    scroller.scrollTo({ top: section.offsetTop, behavior: animate ? 'smooth' : 'auto' });
+  }, []);
 
-    const elapsed = event.timeStamp - state.lastTime;
-    if (elapsed > 0) state.velocity = (event.clientX - state.lastX) / elapsed;
-    state.lastX = event.clientX;
-    state.lastTime = event.timeStamp;
-    setDragX(dx);
-  };
+  // 처음에는 이번 달이 맨 위에 오게 합니다
+  useLayoutEffect(() => {
+    scrollToMonth(thisMonth, false);
+  }, [scrollToMonth, thisMonth]);
 
-  const handlePointerEnd = (event: PointerEvent<HTMLDivElement>) => {
-    const state = drag.current;
-    drag.current = null;
-    if (!state || state.id !== event.pointerId || !state.horizontal) return;
+  // 위에 달을 붙였으면, 늘어난 높이만큼 내려서 보던 달이 그대로 보이게 합니다
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller || prependFrom.current === null) return;
+    scroller.scrollTop += scroller.scrollHeight - prependFrom.current;
+    prependFrom.current = null;
+  }, [range.from]);
 
-    // 끌기를 마친 손가락이 날짜를 누른 것으로 처리되지 않게 합니다
-    suppressClick.current = true;
-    const width = viewportRef.current?.clientWidth ?? 1;
-    const dx = event.clientX - state.startX;
-    const far = Math.abs(dx) > width * SWIPE_DISTANCE;
-    const fast = Math.abs(state.velocity) > SWIPE_VELOCITY;
-    const direction = far || fast ? (dx < 0 ? 1 : -1) : 0;
-    go(direction);
-  };
+  const handleScroll = useCallback(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
 
-  const handleClickCapture = (event: React.MouseEvent) => {
-    if (!suppressClick.current) return;
-    suppressClick.current = false;
-    event.stopPropagation();
-    event.preventDefault();
-  };
-
-  // 트랙패드 가로 스크롤
-  const handleWheel = (event: WheelEvent<HTMLDivElement>) => {
-    if (Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
-    wheel.current += event.deltaX;
-    if (Math.abs(wheel.current) >= WHEEL_STEP) {
-      go(wheel.current > 0 ? 1 : -1);
-      wheel.current = 0;
+    // 지금 맨 위에 걸쳐 있는 달을 제목에 보여줍니다
+    const top = scroller.scrollTop + 1;
+    let current = months[0];
+    for (const month of months) {
+      const section = sectionRefs.current.get(monthKey(month));
+      if (section && section.offsetTop <= top) current = month;
     }
-  };
+    setVisible((previous) => (monthKey(previous) === monthKey(current) ? previous : current));
 
-  const handleKeyDown = (event: React.KeyboardEvent) => {
-    if (event.key === 'PageUp') {
-      event.preventDefault();
-      go(-1);
-    } else if (event.key === 'PageDown') {
-      event.preventDefault();
-      go(1);
+    // 끝에 가까우면 달을 더 붙입니다 (버튼으로 이동하는 중에는 멈춤)
+    if (jumping.current) return;
+    if (scroller.scrollTop < EDGE && prependFrom.current === null) {
+      prependFrom.current = scroller.scrollHeight;
+      setRange((previous) => ({ ...previous, from: previous.from - EXTEND_BY }));
+    } else if (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < EDGE) {
+      setRange((previous) => ({ ...previous, to: previous.to + EXTEND_BY }));
     }
-  };
+  }, [months]);
 
-  // 가운데 장(이번 달)이 기본 위치. 끄는 만큼, 또는 넘어가는 방향으로 움직입니다.
-  const base = settling === null ? -100 / 3 : -100 / 3 - (settling * 100) / 3;
-  const trackStyle = {
-    transform: `translateX(calc(${base}% + ${settling === null ? dragX : 0}px))`,
-    transition: settling === null ? 'none' : 'transform 260ms ease-out',
-  };
+  // 그려 둔 범위가 바뀐 직후에도 제목을 한 번 맞춥니다
+  useEffect(() => {
+    handleScroll();
+  }, [handleScroll]);
 
-  const months = [-1, 0, 1].map((offset) => addMonths(cursor, offset));
-  const monthLabel = `${cursor.getFullYear()}년 ${cursor.getMonth() + 1}월`;
+  const go = (offset: number) => {
+    const target = addMonths(visible, offset);
+    const key = monthKey(target);
+    if (!sectionRefs.current.has(key)) {
+      setRange((previous) => ({
+        from: Math.min(previous.from, previous.from + offset),
+        to: Math.max(previous.to, previous.to + offset),
+      }));
+      requestAnimationFrame(() => scrollToMonth(target, true));
+      return;
+    }
+    scrollToMonth(target, true);
+  };
 
   return (
-    <div className="month" onKeyDown={handleKeyDown}>
+    <div className="month">
       <div className="month__bar">
         <button type="button" className="month__nav" onClick={() => go(-1)} aria-label="이전 달">
           ‹
         </button>
         <h2 className="month__label title" aria-live="polite">
-          {monthLabel}
+          {monthLabel(visible)}
         </h2>
         <button type="button" className="month__nav" onClick={() => go(1)} aria-label="다음 달">
           ›
@@ -190,7 +158,7 @@ export function MonthCalendar({ items, selectedDate, onSelect }: Props) {
           type="button"
           className="button button--quiet month__today"
           onClick={() => {
-            setCursor(firstOfMonth(new Date()));
+            scrollToMonth(thisMonth, true);
             onSelect(today);
           }}
         >
@@ -210,80 +178,73 @@ export function MonthCalendar({ items, selectedDate, onSelect }: Props) {
       </div>
 
       <div
-        ref={viewportRef}
-        className={`month__viewport${dragX !== 0 ? ' is-dragging' : ''}`}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerEnd}
-        onPointerCancel={handlePointerEnd}
-        onClickCapture={handleClickCapture}
-        onWheel={handleWheel}
+        ref={scrollerRef}
+        className="month__scroller"
+        onScroll={handleScroll}
+        tabIndex={0}
+        aria-label="달력. 위아래로 스크롤해 다른 달을 볼 수 있어요"
       >
-        <div
-          className="month__track"
-          style={trackStyle}
-          onTransitionEnd={(event) => {
-            if (event.target === event.currentTarget && settling !== null) finish(settling);
-          }}
-        >
-          {months.map((month, index) => (
+        {months.map((month) => (
+          <section
+            key={monthKey(month)}
+            ref={(element) => {
+              if (element) sectionRefs.current.set(monthKey(month), element);
+              else sectionRefs.current.delete(monthKey(month));
+            }}
+            className="month__section"
+            aria-label={monthLabel(month)}
+          >
+            <h3 className="month__section-label">{monthLabel(month)}</h3>
             <MonthGrid
-              key={toIso(month)}
               month={month}
-              current={index === 1}
               byDate={byDate}
               today={today}
               selectedDate={selectedDate}
               onSelect={onSelect}
             />
-          ))}
-        </div>
+          </section>
+        ))}
       </div>
-      <p className="month__hint meta">좌우로 밀어서 다른 달을 볼 수 있어요</p>
+      <p className="month__hint meta">
+        휠이나 손가락으로 위아래로 스크롤하면 다른 달을 볼 수 있어요
+      </p>
     </div>
   );
 }
 
 interface GridProps {
   month: Date;
-  /** 지금 보이는 달인지. 옆 달은 미리보기라 누를 수 없고 화면 낭독기에도 숨깁니다 */
-  current: boolean;
   byDate: Map<string, ScheduleItem[]>;
   today: string;
   selectedDate: string | null;
   onSelect: (isoDate: string | null) => void;
 }
 
-function MonthGrid({ month, current, byDate, today, selectedDate, onSelect }: GridProps) {
-  // 그 달 1일이 들어 있는 주의 일요일부터 6주를 그립니다. 달마다 높이가 같아 넘길 때 출렁이지 않습니다.
+/** 한 달. 이어 붙여 보여주므로 다른 달 날짜는 그리지 않고 빈칸으로 둡니다 */
+function MonthGrid({ month, byDate, today, selectedDate, onSelect }: GridProps) {
   const cells = useMemo(() => {
-    const start = new Date(month);
-    start.setDate(1 - month.getDay());
-    return Array.from({ length: 42 }, (_, index) => {
-      const date = new Date(start);
-      date.setDate(start.getDate() + index);
-      return {
-        iso: toIso(date),
-        day: date.getDate(),
-        inMonth: date.getMonth() === month.getMonth(),
-        weekday: date.getDay(),
-      };
-    });
+    const blanks = month.getDay();
+    const days = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
+    return [
+      ...Array.from({ length: blanks }, () => null),
+      ...Array.from({ length: days }, (_, index) => {
+        const date = new Date(month.getFullYear(), month.getMonth(), index + 1);
+        return { iso: toIso(date), day: index + 1, weekday: date.getDay() };
+      }),
+    ];
   }, [month]);
 
   return (
-    <div
-      className="month__grid"
-      aria-hidden={current ? undefined : true}
-      aria-label={current ? `${month.getFullYear()}년 ${month.getMonth() + 1}월` : undefined}
-    >
-      {cells.map((cell) => {
+    <div className="month__grid">
+      {cells.map((cell, index) => {
+        if (!cell)
+          return <div key={`blank-${index}`} className="month__blank" aria-hidden="true" />;
+
         const dayItems = byDate.get(cell.iso) ?? [];
         const openItems = dayItems.filter((item) => !item.task.done);
         const urgent = openItems.length > 0 && daysUntil(cell.iso) <= 3;
         const classes = [
           'month__cell',
-          cell.inMonth ? '' : 'month__cell--outside',
           cell.iso === today ? 'month__cell--today' : '',
           cell.iso === selectedDate ? 'month__cell--selected' : '',
           urgent ? 'month__cell--urgent' : '',
@@ -300,7 +261,6 @@ function MonthGrid({ month, current, byDate, today, selectedDate, onSelect }: Gr
             className={classes}
             aria-label={label}
             aria-pressed={cell.iso === selectedDate}
-            tabIndex={current ? undefined : -1}
             onClick={() => onSelect(cell.iso === selectedDate ? null : cell.iso)}
           >
             <span className="month__day">{cell.day}</span>
