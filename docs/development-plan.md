@@ -54,13 +54,13 @@
   │                                    ▼
   └──▶ API Gateway (REST, 요청 제한 + WAF + Cognito 인증)
          ├ POST /uploads            ─▶ λ upload-urls  ─▶ S3 업로드 주소 (5분)
-         ├ POST /analyses           ─▶ λ analyze-start ─▶ Aurora(작업 기록, 하루 횟수)
+         ├ POST /analyses           ─▶ λ analyze-start ─▶ DynamoDB(JOB, 1시간 TTL)
          │                                  └ SQS 대기열 ─▶ λ analyze-worker ─▶ S3 읽고 삭제
-         │                                                        └▶ Bedrock(Claude) ─▶ Aurora(결과)
-         ├ GET  /analyses/{id}      ─▶ λ analyze-get   ─▶ Aurora(작업 기록)
-         └ /me/documents, /me/tasks ─▶ λ user-data     ─▶ Aurora PostgreSQL (Data API)   ※ 로그인 필요
+         │                                                        └▶ Bedrock(Claude) ─▶ DynamoDB(JOB 결과)
+         ├ GET  /analyses/{id}      ─▶ λ analyze-get   ─▶ DynamoDB(JOB)
+         └ /me/documents, /me/tasks ─▶ λ user-data     ─▶ DynamoDB(USER#…)   ※ 로그인 필요
 
-EventBridge Scheduler (매일 09:00 KST) ─▶ λ reminders ─▶ Aurora(내일 마감) ─▶ SES 이메일
+EventBridge Scheduler (매일 09:00 KST) ─▶ λ reminders ─▶ DynamoDB GSI1(내일 마감) ─▶ SES 이메일
 CloudWatch 알람 · AWS Budgets ─▶ 이메일
 ```
 
@@ -73,7 +73,7 @@ CloudWatch 알람 · AWS Budgets ─▶ 이메일
 | 서버 | Lambda (Node.js 22, arm64), 역할별 분리 | |
 | 대기열 | SQS + 실패 보관함(DLQ) | 동시 분석 수 상한, 재시도 없음 ([결정 4](#결정-4-분석은-비동기)) |
 | AI | Bedrock Claude Opus 5 (+ 거절 시 Opus 4.8) | 2주차에 Sonnet과 비교 |
-| DB | Aurora PostgreSQL Serverless v2 + Data API 하나로 통일: 분석 작업 기록·하루 횟수(1주차), 문서·할 일·핵심어(3주차). 쓰지 않을 때 0 ACU로 일시정지 | ([결정 6](#결정-6-db는-aurora-postgresql-하나로)) |
+| DB | DynamoDB 단일 테이블, 주문형 요금: 분석 작업 기록·하루 횟수(1주차), 문서·할 일·핵심어(3주차) | ([결정 6](#결정-6-db는-dynamodb-단일-테이블)) |
 | 파일 | S3 두 곳: 분석용 임시(`uploads/`, 하루 뒤 자동 삭제)와 **원본 보관용**(`originals/{sub}/`, KMS 암호화, 사용자가 지울 때까지) | 원본 보관 추가 |
 | 로그인 | Cognito 사용자 풀 + 관리형 로그인(PKCE) | |
 | 알림 | EventBridge Scheduler + SES | SES 샌드박스: 인증한 주소로만 발송 |
@@ -82,81 +82,29 @@ CloudWatch 알람 · AWS Budgets ─▶ 이메일
 
 ### 데이터 설계
 
-**분석 작업 (1주차, `backend/db/schema.sql`)**
+표 하나(`PK`, `SK`)에 모든 데이터를 둡니다. 화면이 쓰는 조회를 먼저 정하고, 그 조회가 한 번에 되도록 키를 짰습니다.
 
-| 표 | 내용 | 비고 |
+| PK | SK | 내용 | 비고 |
+| --- | --- | --- | --- |
+| `JOB#{id}` | `JOB` | 분석 상태(접수/진행/완료/실패), gzip 결과 | 1주차. `ttl` 1시간 뒤 자동 삭제 |
+| `COUNTER#analyses#{날짜}` | `COUNTER` | 한국 시간 하루 분석 수 | 1주차. `ttl` 이틀 뒤 자동 삭제 |
+| `USER#{sub}` | `DOC#{docId}` | 보관한 문서(요약, 핵심어, 구간 풀이, 가린 전체 글, 메모, 원본 파일 목록) | 3주차. 개인정보 가림 후 저장 |
+| `USER#{sub}` | `TASK#{기한}#{taskId}` | 할 일, 기한, 완료 여부, **문서 제목·핵심어 사본** | 3주차. 기한 없는 일은 `TASK#~#{taskId}` |
+| `USER#{sub}` | `PROFILE` | 알림 수신 여부, 이메일 | 3주차 |
+
+**화면별 조회**
+
+| 화면 | 조회 | 방법 |
 | --- | --- | --- |
-| `analysis_jobs` | 분석 상태(접수/진행/완료/실패), 결과(jsonb), 오류 | 1시간 지난 기록은 새 작업을 받을 때 지움 |
-| `analysis_daily_counts` | 한국 시간 하루 분석 수 | "올리기 + 상한 확인"을 한 SQL 문장으로(동시 요청에도 상한 유지) |
+| 달력 한 달 (+핵심어) | 이 사용자의 12월 할 일 | `PK = USER#{sub}`, `SK between TASK#2026-12-01 and TASK#2026-12-31` → 한 번의 Query. 핵심어는 할 일 항목에 복사해 두어 문서를 다시 읽지 않음 |
+| 다가오는 마감 | 오늘 이후 할 일, 임박순 | `SK between TASK#{오늘} and TASK#~` (SK가 날짜로 정렬되어 있어 그대로 임박순) |
+| 보관함 목록·검색 | 내 문서 전부 | `SK begins_with DOC#` 로 가져와 화면에서 정렬·낱말 검색 (한 사람 문서는 많아야 수백 건) |
+| 마감 알림 (4주차) | 내일 마감인 모든 사용자의 할 일 | GSI1: `GSI1PK = REMIND#{기한}`, `GSI1SK = USER#{sub}#{taskId}`. 안 끝난 할 일에만 GSI1 속성을 넣는 희소 인덱스 |
 
-**사용자 데이터 (3주차, 같은 DB에 표 추가)**
-
-```sql
-create table documents (
-  id            uuid primary key,
-  user_id       text not null,             -- Cognito sub
-  title         text not null,
-  doc_type      text not null,
-  category      text not null,
-  summary       text not null default '',
-  memo          text not null default '',
-  full_text     text not null default '',  -- 개인정보 가린 전체 글 (검색용)
-  result        jsonb not null,            -- 구간 풀이·용어·주의할 점 (가린 글)
-  original_files jsonb,                    -- S3 originals/ 키·형식·크기 목록 (보관했을 때만)
-  saved_at      timestamptz not null default now(),
-  viewed_at     timestamptz not null default now()
-);
-create index on documents (user_id, viewed_at desc);
-
-create table document_keywords (
-  document_id uuid not null references documents(id) on delete cascade,
-  user_id     text not null,
-  keyword     text not null,
-  primary key (document_id, keyword)
-);
-create index on document_keywords (user_id, keyword);
-
-create table tasks (
-  id            uuid primary key,
-  user_id       text not null,
-  document_id   uuid references documents(id) on delete cascade,  -- 직접 추가한 일은 null
-  action        text not null,
-  deadline      date,
-  deadline_kind text not null,
-  if_missed     text not null default '',
-  evidence      text not null default '',
-  passage_id    text,
-  done          boolean not null default false,
-  done_at       timestamptz
-);
-create index on tasks (user_id, deadline);
-create index on tasks (deadline) where not done;  -- 마감 알림
-
-create table profiles (
-  user_id text primary key,
-  email   text,
-  notify  boolean not null default true
-);
-```
-
-화면이 쓰는 대표 쿼리 (달력 한 달 + 핵심어):
-
-```sql
-select t.deadline, t.action, t.done, d.id as document_id, d.title,
-       coalesce(array_agg(k.keyword) filter (where k.keyword is not null), '{}') as keywords
-from tasks t
-left join documents d on d.id = t.document_id
-left join document_keywords k on k.document_id = d.id
-where t.user_id = :user and t.deadline between :month_start and :month_end
-group by t.id, d.id
-order by t.deadline;
-```
-
-- 모든 쿼리는 `user_id = :user` 조건을 붙여 본인 데이터만 다룹니다(사용자 id는 토큰에서만 꺼냄).
-- 원본 파일은 DB가 아니라 S3 `originals/{sub}/{docId}/{순번}`에 두고, `documents.original_files`에는 목록만 적습니다.
-- 문서를 지우면 할 일·핵심어는 `on delete cascade`로 함께 지우고, 원본 파일은 Lambda가 지웁니다.
-- 회원 탈퇴 시 그 사용자의 행과 S3 `originals/{sub}/`를 모두 지우고 Cognito 사용자도 삭제합니다.
-- 검색이 더 필요해지면 PostgreSQL의 `pg_trgm`(부분 일치)이나 전문 검색을 붙입니다.
+- 원본 파일은 DB가 아니라 S3 `originals/{sub}/{docId}/{순번}`에 두고, `DOC` 항목에는 파일 목록(키, 형식, 크기)만 적습니다.
+- 할 일의 기한을 바꾸면 SK가 바뀌므로 "지우고 새로 쓰기"를 한 트랜잭션으로 합니다.
+- 문서 제목·핵심어를 고치면 그 문서의 할 일 항목들의 사본도 함께 고칩니다.
+- 회원 탈퇴 시 `USER#{sub}` 항목과 S3 `originals/{sub}/`를 모두 지우고 Cognito 사용자도 삭제합니다.
 
 ## 4. 주차별 계획
 
@@ -178,13 +126,12 @@ order by t.deadline;
 
 ### 1주차: 서버 1단계와 첫 배포 (12/2 ~ 12/8)
 
-- [x] SAM 템플릿 재구성: API Gateway REST, DB, Lambda 4개로 분리
+- [x] SAM 템플릿 재구성: API Gateway REST, DynamoDB 테이블, Lambda 4개로 분리
 - [x] 비동기 분석: `POST /analyses` → 202 + 작업 id, **SQS 대기열**로 작업자에 전달(재시도 없음, 실패는 DLQ), `GET /analyses/{id}` (계획 변경: [결정 4](#결정-4-분석은-비동기))
 - [x] 화면: 결과를 2초 간격으로 조회(최대 5분), 접수/분석 중 단계 표시
 - [x] 요청 제한: 경로별 (분석 접수 초당 0.2건·순간 3건, 결과 조회 초당 10건), 동시 분석 3개
-- [x] (추가) **하루 분석 상한**(기본 100건, SQL 한 문장으로 원자적 증가): 요금 폭탄의 실제 차단선
-- [x] 권한 최소화: Lambda마다 필요한 동작만, S3는 `uploads/*`만, DB는 이 클러스터의 Data API와 그 비밀 하나만
-- [x] (변경) **DB를 Aurora PostgreSQL 하나로 통일**: DynamoDB 제거, Data API 연결, 깨어나는 동안 서버는 기다렸다 재시도하고 화면은 "서버를 깨우고 있어요" 안내 후 재시도, 스키마와 `npm run db:migrate`, 실제 PostgreSQL로 모든 SQL 시험
+- [x] (추가) **하루 분석 상한**(기본 100건, DynamoDB 원자적 카운터): 요금 폭탄의 실제 차단선
+- [x] 권한 최소화: Lambda마다 필요한 동작만, S3는 `uploads/*`만, DynamoDB는 필요한 동작만
 - [ ] 권한 최소화 남은 것: Bedrock 호출 권한을 실제 모델 ARN으로 좁히기 (첫 배포 후 ARN 확인)
 - [x] S3 HTTPS 강제, CloudWatch 알람(서버 오류, 호출 급증, 작업자 오류, 처리 못 한 작업) → 이메일
 - [x] 검증: cfn-lint·`sam validate`·`sam build` 통과, 묶인 Lambda 오프라인 시험, 가짜 API로 화면 흐름 시험
@@ -193,6 +140,7 @@ order by t.deadline;
 - [ ] ~~공용 코드 빌드 구조 정리~~ → 실제로 필요한 3주차로 옮김 ([결정 7](#결정-7-개인정보-가림-지점))
 - [x] (추가) 원본만 지우기, 일정에서 "원본 보기"로 바로 이동, 백업 파일에 원본 포함(불러오기 시 data URL만 허용)
 - [x] (추가) 달력을 위아래로 이어진 달들을 휠·손가락으로 스크롤해 보는 방식으로 변경 (끝에 가까우면 앞뒤 달을 더 불러옴, 버튼·오늘 이동 유지)
+- [x] (추가) 쓰지 않는 코드 정리: 오류 코드 `timeout`, 보관함 `isPersistent`, 사진 한 장 입력(`{ file }`) 호환 코드, 쓰지 않는 스타일 2개
 - [ ] 👤 첫 배포: **콘솔에서 직접 구성**([`docs/aws-console-guide.md`](aws-console-guide.md)), 서버 주소 전달 → 화면 연결
 - [x] (추가) 콘솔 구성용 Lambda zip(`npm run package`, CI 아티팩트)과 붙여넣을 IAM·S3 설정 파일(`infra/console/`)
 
@@ -211,8 +159,7 @@ order by t.deadline;
 
 ### 3주차: 로그인과 동기화 (12/16 ~ 12/22)
 
-- [ ] 사용자 데이터 표(§3)를 `schema.sql`에 추가하고 쿼리 테스트(실제 PostgreSQL)
-- [ ] 화면은 기기에 저장해 둔 데이터를 먼저 보여 주고 뒤에서 서버와 동기화(DB가 깨어나는 지연을 가림)
+- [ ] 사용자 데이터 항목(§3 `USER#…`)과 GSI1(마감 알림용) 추가, 조회별 테스트(DynamoDB Local)
 - [ ] Cognito 사용자 풀, 관리형 로그인(이메일), API 인증 연결
 - [ ] `/me/documents`, `/me/tasks` API (사용자 본인 데이터만 접근)
 - [ ] 화면: 로그인/로그아웃, 로그인 시 서버 저장, 비로그인은 지금처럼 기기 저장
@@ -266,7 +213,7 @@ order by t.deadline;
 - [ ] 저장 전 글 결과의 개인정보 가림, 로그에 문서 내용 없음
 - [ ] 원본 보관: KMS 암호화, 공개 접근 차단, 본인만 짧은 임시 주소로 열람, 문서·계정 삭제 시 함께 삭제
 - [ ] 마감 알림 메일·공유 문구에는 할 일 제목과 날짜만 (원본·개인정보 미포함)
-- [ ] 모든 저장소 암호화(S3, Aurora 저장 암호화), HTTPS 강제
+- [ ] 모든 저장소 암호화(S3, DynamoDB), HTTPS 강제
 - [ ] 회원 탈퇴 시 전체 삭제, 처리방침 페이지
 - [ ] `main` 보호, CI 필수, Dependabot
 
@@ -293,9 +240,9 @@ API Gateway는 응답을 약 30초까지만 기다리는데 사진 분석은 1~2
 처음 계획은 작업자 Lambda에 "예약 동시성 5"를 거는 것이었습니다. 그런데 새 AWS 계정은 계정 전체 동시 실행 한도가 10이고, 예약 후에도 10을 남겨야 해서 **배포가 실패**합니다. SQS 이벤트 소스의 `MaximumConcurrency`는 계정 한도와 상관없이 동시 처리 수를 묶을 수 있어 대신 씁니다.
 - 실패한 메시지는 다시 시도하지 않고 DLQ로 보냅니다(`maxReceiveCount: 1`).
 - 작업 기록의 상태를 "대기 → 진행"으로 바꿀 때 조건을 걸어, 같은 메시지가 두 번 와도 분석은 한 번만 합니다.
-- 결과는 jsonb로 저장하고, 원문 구간을 이은 전체 글(full_text)은 저장하지 않고 꺼낼 때 다시 만듭니다.
+- 결과는 gzip으로 압축해 DynamoDB 항목 한도(400KB)를 피합니다.
 
-**함께 추가: 하루 분석 상한.** 요청 수 제한은 순간적인 폭주만 막습니다. 하루 종일 조금씩 두드리는 호출은 못 막습니다. 그래서 한국 시간 하루 분석 수를 세고, 상한(기본 100건)을 넘으면 거절합니다. "올리기 + 상한 확인"을 SQL 한 문장(`insert … on conflict … where count < 상한 returning`)으로 해서 동시 요청에도 상한을 넘지 않습니다. 예산 "알림"이 아니라 비용의 "차단선"입니다.
+**함께 추가: 하루 분석 상한.** 요청 수 제한은 순간적인 폭주만 막습니다. 하루 종일 조금씩 두드리는 호출은 못 막습니다. 그래서 DynamoDB 원자적 카운터로 한국 시간 하루 분석 수를 세고, 상한(기본 100건)을 넘으면 거절합니다. 예산 "알림"이 아니라 비용의 "차단선"입니다.
 
 ### 결정 5. 저장 원칙 변경
 로그인한 사용자의 일정·보관함을 서버에 저장합니다. 여러 기기 동기화와 마감 알림에 꼭 필요하기 때문입니다.
@@ -313,26 +260,28 @@ API Gateway는 응답을 약 30초까지만 기다리는데 사진 분석은 1~2
 - 문서를 지우면 원본도, 탈퇴하면 전부 지웁니다.
 - 알림 메일에는 할 일과 날짜만 넣습니다.
 
-### 결정 6. DB는 Aurora PostgreSQL 하나로
-**2026-11-29 두 번 바뀜.** 처음엔 전부 DynamoDB → 같은 날 "임시 데이터는 DynamoDB, 사용자 데이터는 Aurora"로 나눔 → 사용자 결정으로 **Aurora 하나로 통일**.
+### 결정 6. DB는 DynamoDB 단일 테이블
+**2026-11-29 여러 번 검토한 끝에 DynamoDB로 확정** (사용자 결정): 처음 DynamoDB → "임시는 DynamoDB, 사용자 데이터는 Aurora"로 나눔 → Aurora 하나로 통일 → **DynamoDB 하나로 확정**.
 
-**Aurora PostgreSQL Serverless v2 + Data API를 고른 이유**
-- 달력·일정·보관함 화면은 날짜 범위·상태 조건·정렬·집계·핵심어 검색이 핵심이고, 기능이 늘수록 조회도 늘어남 → SQL이 기능 확장에 유리
-- DB가 하나라 만들 것·관리할 것·배울 것이 줄고, 모든 데이터를 같은 방식(SQL)으로 다룸
-- **Serverless v2 + 최소 0 ACU**: 쓰지 않을 때 자동 일시정지되어 저장 비용만 남음(상시 인스턴스 RDS는 켜 두기만 해도 월 $15~25)
-- **Data API**: Lambda가 HTTP로 SQL을 보냄 → Lambda를 VPC 밖에 그대로 둘 수 있고(NAT 비용 없음), 연결 수 관리가 필요 없음
+**고른 이유**
+- 주문형 요금이라 사용량이 적을 때 거의 무료이고, 켜 두기만 해도 나가는 비용이 없음
+- VPC·비밀번호(Secrets Manager) 없이 IAM 권한으로 Lambda와 바로 연결. 콘솔에서 만들 것이 적고 학교 계정 제약에 덜 걸림
+- 깨어나는 지연이 없어 분석 접수·첫 화면이 항상 빠름
+- TTL이 기본 기능이라 "분석 결과 1시간 뒤 삭제"를 설정만으로 함
+- 처리량 확장성이 높음(사용자가 늘어도 설정 변경 없음)
 
-**검토한 대안**
-- 전부 DynamoDB: 키 조회·자동 삭제(TTL)에 강하고 깨어나는 지연이 없지만, 새 조회마다 보조 인덱스를 설계해야 하고 집계·검색이 약함
-- DynamoDB + Aurora 함께: 분석 경로에 지연이 없지만 DB가 둘이라 복잡함
-- RDS(상시 인스턴스): 상시 비용과 VPC·연결 관리 부담
-- Aurora DSQL: 비교적 새 서비스라 지역·기능 제약 확인이 필요
+**Aurora를 고르지 않은 이유와, 그 이유였던 요구를 DynamoDB로 해결하는 방법**
+- Aurora의 장점은 자유로운 SQL 조회(날짜 범위·정렬·집계·검색)였음
+- 달력 날짜 범위와 임박순 정렬 → 할 일의 SK를 `TASK#{기한}#…`로 시작하게 해 한 번의 Query로 해결
+- 달력에 핵심어 표시 → 핵심어를 할 일 항목에 복사(비정규화)
+- 보관함 낱말 검색·집계 → 한 사용자 데이터만 가져와 화면에서 처리
+- 반면 Aurora는 VPC·Secrets Manager 설정, 깨어나는 지연(약 15초) 대응, 1시간 뒤 삭제 직접 구현이 필요함
 
-**감수하는 점과 대응**
-- 일시정지 후 첫 요청이 약 15초 걸림 → 서버는 `DatabaseResumingException`이면 기다렸다 다시 시도(API Lambda는 20초, 작업자는 60초까지), 화면은 503 `waking`이면 "서버를 깨우고 있어요"를 보여 주고 다시 보냄
-- 1시간 뒤 자동 삭제(TTL)가 없음 → 새 작업을 받을 때 지난 기록을 지우고, 조회할 때도 1시간 지난 기록은 보이지 않게 함
-- Aurora용 VPC(기본값)·Secrets Manager가 필요함
-- Data API 안의 SQL에서는 `::` 형 변환 대신 `cast(… as …)`를 씀(`:이름` 매개변수와 헷갈리지 않게)
+**감수하는 점**
+- 새 조회가 생기면 키나 보조 인덱스(GSI)를 설계해야 함
+- 여러 사용자에 걸친 통계·자유 검색은 어려움 → 필요해지면 S3로 내보내 Athena로 분석하거나 검색 엔진을 붙임
+- 비정규화한 사본(할 일의 문서 제목·핵심어)은 원본을 고칠 때 함께 고쳐야 함
+- 단일 테이블 설계가 낯설고, AWS 전용이라 옮기기 어려움
 
 ### 결정 7. 개인정보 가림 지점
 서버 저장이 생기므로 서버에서도 가립니다. 이를 위해 서버가 `shared/`의 실제 코드를 쓸 수 있도록 빌드 구조를 정리합니다(npm workspaces 또는 SAM 빌드 경로 조정). 지금은 SAM이 `backend/`만 복사해서 묶기 때문에 타입만 공유하고 있습니다(`sam build` 로그의 `CopySource` 단계에서 확인). 서버 저장이 시작되는 3주차에 합니다.
@@ -343,12 +292,10 @@ API Gateway는 응답을 약 30초까지만 기다리는데 사진 분석은 1~2
 | --- | --- | --- |
 | Bedrock (문서 100건) | 약 $15~25 | 사진 문서 1건 입력 1만·출력 5천 토큰 안팎 가정 |
 | WAF | 약 $6 | 웹 ACL 1개 + 규칙 1~2개 |
-| API Gateway, Lambda, SQS, S3, SES, Cognito | $1 미만 | 사용량이 작아 대부분 무료 사용량 안 |
+| API Gateway, Lambda, DynamoDB, S3, SES, Cognito | $1 미만 | 사용량이 작아 대부분 무료 사용량 안 |
 | KMS 키 (원본 암호화) | 약 $1 | 고객 관리 키 1개 월 $1 + 요청당 소액 |
-| Aurora Serverless v2 | 약 $1~5 | 일시정지 중에는 저장 비용만. 깨어 있는 동안 ACU 시간 과금. 일시정지까지의 대기 시간에 따라 달라짐 |
-| Secrets Manager | 약 $0.4 | DB 자격 증명 1개 |
 | S3 원본 보관 | 거의 0 | 문서 1건 약 1MB, 1,000건이어도 1GB |
-| **합계** | **약 $23~42** | |
+| **합계** | **약 $21~36** | |
 
 예산 알림을 월 $10에서 **$30**으로 올리길 권합니다. WAF는 시연 기간에만 켜는 것도 방법입니다.
 
@@ -362,8 +309,7 @@ API Gateway는 응답을 약 30초까지만 기다리는데 사진 분석은 1~2
 | SES 샌드박스 제한 | 알림을 아무에게나 못 보냄 | 포트폴리오 시연은 인증한 주소로 충분. 필요하면 운영 승인 신청 |
 | 혼자 하는 일정 부족 | 범위 미달 | §2의 빼는 순서대로 범위 축소, 마지막 주 후반 여유분 |
 | 로그인 도입으로 복잡도 증가 | 버그·보안 실수 | 비로그인 흐름 유지, 사용자 데이터 접근 테스트 필수 |
-| 학교 계정에서 Aurora·Secrets Manager가 막혀 있음 | 서버 전체 진행 불가 | 콘솔 2단계에서 바로 드러남. 막히면 관리자에게 요청, 안 되면 개인 계정 또는 DB 재검토 |
-| Aurora 일시정지 후 깨어나는 지연(약 15초) | 오랜만의 첫 분석 접수·첫 화면이 느림 | 서버·화면 양쪽 재시도와 안내 문구, 사용자 데이터는 기기 저장분을 먼저 보여 줌 |
+| 새 조회 요구가 생김 (DynamoDB) | 키·인덱스 재설계 | 조회를 먼저 정하고 키를 설계(§3 화면별 조회). 통계·검색은 Athena·검색 엔진 추가로 대응 |
 
 ## 10. 작업 방식
 

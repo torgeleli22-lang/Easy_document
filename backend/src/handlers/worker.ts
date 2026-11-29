@@ -28,11 +28,12 @@ async function toAnalyzeRequest(request: QueuedRequest): Promise<AnalyzeRequest>
 }
 
 export async function handler(event: SQSEvent): Promise<void> {
+  const table = env('TABLE_NAME');
 
   for (const record of event.Records) {
     const { jobId, request } = JSON.parse(record.body) as { jobId: string; request: QueuedRequest };
 
-    if (!(await claimJob(jobId))) {
+    if (!(await claimJob(table, jobId, Date.now()))) {
       console.warn('job already claimed, skipping', { jobId });
       continue;
     }
@@ -40,7 +41,7 @@ export async function handler(event: SQSEvent): Promise<void> {
     const startedAt = Date.now();
     try {
       const result = await analyzeDocument(await toAnalyzeRequest(request), modelConfig);
-      await finishJob(jobId, { result });
+      await finishJob(table, jobId, Date.now(), { result });
       console.info('job done', { jobId, kind: request.kind, ms: Date.now() - startedAt });
     } catch (error) {
       const failure =
@@ -50,7 +51,7 @@ export async function handler(event: SQSEvent): Promise<void> {
       if (!(error instanceof AnalysisError)) {
         console.error('job crashed', { jobId, error: error instanceof Error ? error.message : String(error) });
       }
-      await finishJob(jobId, { error: failure });
+      await finishJob(table, jobId, Date.now(), { error: failure });
     }
   }
 }
