@@ -22,8 +22,13 @@ import type Anthropic from '@anthropic-ai/sdk';
  * - 클라이언트는 처음 한 번만 만들고 재사용합니다(Lambda가 따뜻할 때 연결을 다시 맺지 않게).
  */
 
-export const DEFAULT_BEDROCK_REGION = 'us-east-1';
-export const DEFAULT_MODEL_ID = 'us.anthropic.claude-sonnet-5-5';
+/**
+ * Bedrock 리전과 모델은 코드에 고정합니다. 환경 변수로 바꾸지 않습니다.
+ * (예전 값이 함수 설정에 남아 다른 모델을 부르는 실수를 막기 위해)
+ * `us.`는 미국 리전들에 나눠 처리하는 추론 프로필이라 리전도 미국(us-east-1)이어야 합니다.
+ */
+export const BEDROCK_REGION = 'us-east-1';
+export const MODEL_ID = 'us.anthropic.claude-sonnet-5-5';
 
 const READ_TIMEOUT_MS = 180_000;
 /** boto3 기본(legacy) 재시도 방식의 max_attempts=2는 "재시도 2번"이라 처음 시도를 더해 총 3번입니다 */

@@ -239,9 +239,7 @@ cd ~/Easy_document/backend && npm ci && npm run package && ls dist/*.zip
 | uploads, worker | `UPLOAD_BUCKET` | `{접두사}easydoc-uploads` |
 | start-analysis | `WORKER_FUNCTION_NAME` | `{접두사}easydoc-analysis-worker` (분석 작업자 함수 이름) |
 | start-analysis | `DAILY_ANALYSIS_LIMIT` | `100` |
-| worker | `BEDROCK_REGION` | `us-east-1` (비워도 이 값) |
-| worker | `MODEL_ID` | `us.anthropic.claude-sonnet-5-5` (비워도 이 값) |
-| worker | `FALLBACK_MODEL_ID` | 비워 둠 (거절 시 다른 모델로 다시 시도하지 않음) |
+Bedrock 리전(`us-east-1`)과 모델(`us.anthropic.claude-sonnet-5-5`)은 **코드에 고정**되어 있어 환경 변수로 넣지 않습니다. 예전에 넣은 `MODEL_ID`·`BEDROCK_REGION`·`FALLBACK_MODEL_ID`가 남아 있어도 쓰이지 않습니다.
 
 `us.`는 **추론 프로필** 접두사로, 미국 리전들 중 여유 있는 곳에서 처리한다는 뜻입니다. 그래서 `BEDROCK_REGION`도 미국 리전(`us-east-1`)이어야 합니다. Lambda는 서울에 두고 Bedrock만 버지니아로 부르는 구성이라, 문서 내용이 분석하는 동안 미국 리전을 거칩니다(저장은 하지 않음).
 
@@ -351,17 +349,19 @@ API_ID=여기에_10자리
 ```
 
 ```bash
-aws apigateway update-stage --rest-api-id $API_ID --stage-name prod --patch-operations \
-  'op=replace,path=/*/*/throttling/rateLimit,value=5' \
-  'op=replace,path=/*/*/throttling/burstLimit,value=10' \
-  'op=replace,path=/~1analyses/POST/throttling/rateLimit,value=0.2' \
-  'op=replace,path=/~1analyses/POST/throttling/burstLimit,value=3' \
-  'op=replace,path=/~1uploads/POST/throttling/rateLimit,value=0.5' \
-  'op=replace,path=/~1uploads/POST/throttling/burstLimit,value=3' \
-  'op=replace,path=/~1analyses~1{id}/GET/throttling/rateLimit,value=10' \
-  'op=replace,path=/~1analyses~1{id}/GET/throttling/burstLimit,value=20' \
-  --query methodSettings
+aws apigateway update-stage --rest-api-id $API_ID --stage-name prod --query methodSettings --patch-operations '[
+  {"op":"replace","path":"/*/*/throttling/rateLimit","value":"5"},
+  {"op":"replace","path":"/*/*/throttling/burstLimit","value":"10"},
+  {"op":"replace","path":"/~1analyses/POST/throttling/rateLimit","value":"0.2"},
+  {"op":"replace","path":"/~1analyses/POST/throttling/burstLimit","value":"3"},
+  {"op":"replace","path":"/~1uploads/POST/throttling/rateLimit","value":"0.5"},
+  {"op":"replace","path":"/~1uploads/POST/throttling/burstLimit","value":"3"},
+  {"op":"replace","path":"/~1analyses~1{id}/GET/throttling/rateLimit","value":"10"},
+  {"op":"replace","path":"/~1analyses~1{id}/GET/throttling/burstLimit","value":"20"}
+]'
 ```
+
+(`{id}`의 중괄호 때문에 짧은 형식(`op=replace,path=…`)으로 쓰면 CLI가 오류를 냅니다. 그래서 JSON 형식으로 씁니다.)
 
 | 경로 | 초당 | 순간 최대 | 이유 |
 | --- | --- | --- | --- |
@@ -446,7 +446,7 @@ aws cloudwatch describe-alarms --alarm-name-prefix ${PREFIX}easydoc --query 'Met
 | `AccessDeniedException` | 오류 메시지의 동작 이름(`dynamodb:PutItem` 등)이 그 함수의 인라인 정책에 있는지, 계정 번호가 맞는지. 학교 계정은 SafeRole에 그 권한이 없는 것이니 관리자에게 요청 |
 | CLI에서 `aws lambda invoke`가 `explicit deny` | 학교 계정은 사용자가 Lambda를 직접 실행할 수 없음. 콘솔 **테스트** 탭으로 실행 |
 | 분석이 `failed`, 로그에 `bedrock error` `AccessDeniedException` | 0-2 모델 신청 상태, 실행 역할에 `bedrock:InvokeModel`이 있는지 |
-| 분석이 `failed`, 로그에 `bedrock error` `ValidationException` | `MODEL_ID` (4-2의 모델 ID 찾기) |
+| 분석이 `failed`, 로그에 `bedrock error` `ValidationException` | 작업자에 최신 코드가 올라갔는지(`unzip -p dist/worker.zip worker.mjs \| grep -c us.anthropic.claude-sonnet-5-5`가 1 이상), 메시지 내용 |
 | 브라우저에서 CORS 오류 | 5-2를 리소스 세 개 모두에 했는지, 5-4 **다시 배포**했는지 (API Gateway는 고친 뒤 배포해야 반영됨) |
 | 사진 올리기 실패 | 1-4 S3 CORS |
 | `오늘 점검할 수 있는 횟수를 모두 썼어요` | 하루 상한(100). 한국 시간 자정에 초기화 |
