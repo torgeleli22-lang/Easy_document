@@ -54,7 +54,18 @@ npm test
 - 사진은 브라우저에서 줄인 뒤 S3에 직접 올리고, Claude가 글자를 옮겨 적어 원문을 만든 다음 분석합니다.
   사진은 읽은 직후 지웁니다.
 - 두 경우 모두 AI가 인용한 문장이 원문에 실제로 있는지 확인하고, 없으면 그 항목을 뺍니다.
-- 결과에는 보관함 검색용 핵심어와 원문 전체 글이 함께 담깁니다. 서버는 이를 저장하지 않습니다.
+- 결과에는 보관함 검색용 핵심어와 원문 전체 글이 함께 담깁니다.
+- 분석은 비동기입니다. `POST /analyses`로 접수하면 작업 id를 돌려주고, 작업자 Lambda가 대기열(SQS)에서 꺼내
+  분석해 DynamoDB에 결과를 적습니다. 화면은 `GET /analyses/{id}`로 2초마다 확인합니다. 작업 기록은 1시간 뒤 자동 삭제됩니다.
+
+| 경로 | Lambda | 하는 일 |
+| --- | --- | --- |
+| `POST /uploads` | `handlers/uploads.ts` | 사진 업로드용 S3 임시 주소(5분) 발급 |
+| `POST /analyses` | `handlers/startAnalysis.ts` | 요청 검사, 하루 분석 상한 확인, 작업 생성, 대기열에 넣기 |
+| `GET /analyses/{id}` | `handlers/getAnalysis.ts` | 작업 상태와 결과 |
+| (SQS) | `handlers/worker.ts` | 사진 읽고 지우기, Bedrock 분석, 결과 기록. 다시 시도하지 않음 |
+
+서버를 올리는 방법은 [`infra/README.md`](infra/README.md)에 있습니다.
 - 문서 종류 확신도가 낮으면 후보를 함께 돌려주고, 사용자가 고른 종류(`doc_type_hint`)를 받아 다시 점검합니다.
 
 결과 화면에서 워드(.docx) 파일을 내려받을 수 있습니다. 원본을 문서에 싣고

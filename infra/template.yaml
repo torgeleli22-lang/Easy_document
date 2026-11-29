@@ -1,8 +1,8 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  쉬운말 백엔드 1차. Lambda Function URL 하나로 사진 업로드 주소 발급과
-  문서 분석(Bedrock Claude)을 처리합니다. 사진은 S3에 잠깐 두었다가 분석 직후 지웁니다.
+  쉬운말 서버 1단계. API Gateway(REST) 뒤에 역할별 Lambda를 두고, 분석은 대기열(SQS)로
+  비동기 처리합니다. 작업 기록은 DynamoDB에 1시간만 두고, 사진은 S3에 잠깐 두었다가 지웁니다.
 
 Parameters:
   AllowedOrigins:
@@ -17,24 +17,43 @@ Parameters:
     Type: String
     Default: anthropic.claude-opus-4-8
     Description: 기본 모델이 답을 거절했을 때 한 번 더 시도할 모델 (비우면 재시도 안 함)
-  BudgetEmail:
+  AlertEmail:
     Type: String
     Default: ''
-    Description: 한 달 사용 금액이 예산을 넘으면 알림을 받을 이메일 (비우면 알림을 만들지 않음)
+    Description: 예산 초과·오류 급증 알림을 받을 이메일 (비우면 알림을 만들지 않음)
   MonthlyBudgetUsd:
     Type: Number
-    Default: 10
+    Default: 30
     Description: 한 달 예산 (미국 달러)
+  DailyAnalysisLimit:
+    Type: Number
+    Default: 100
+    MinValue: 0
+    Description: 하루(한국 시간)에 받을 수 있는 분석 수. 넘으면 거절합니다 (0이면 제한 없음)
+  WorkerMaxConcurrency:
+    Type: Number
+    Default: 3
+    MinValue: 2
+    MaxValue: 20
+    Description: 동시에 돌릴 분석 작업 수의 상한 (SQS 설정이라 2 이상)
 
 Conditions:
-  HasBudgetEmail: !Not [!Equals [!Ref BudgetEmail, '']]
+  HasAlertEmail: !Not [!Equals [!Ref AlertEmail, '']]
 
 Globals:
   Function:
     Runtime: nodejs22.x
     Architectures: [arm64]
+    MemorySize: 256
+    Timeout: 10
+    Environment:
+      Variables:
+        TABLE_NAME: !Ref AppTable
+        ALLOWED_ORIGINS: !Join [',', !Ref AllowedOrigins]
 
 Resources:
+  # ── 저장소 ──────────────────────────────────────────────
+
   # 사진 임시 보관함. 공개 접근을 모두 막고, 남은 사진은 하루 뒤 자동 삭제합니다.
   UploadBucket:
     Type: AWS::S3::Bucket
@@ -67,35 +86,144 @@ Resources:
             AllowedHeaders: ['*']
             MaxAge: 3000
 
-  AnalyzeFunction:
+  # 암호화되지 않은 연결(HTTP)로 오는 요청은 모두 거절합니다.
+  UploadBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref UploadBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - !GetAtt UploadBucket.Arn
+              - !Sub '${UploadBucket.Arn}/*'
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
+
+  # 단일 테이블. 지금은 분석 작업(JOB#)과 하루 분석 횟수(COUNTER#)만 두고,
+  # 3주차에 사용자 데이터(USER#)가 들어옵니다. ttl 속성이 있는 항목은 자동 삭제됩니다.
+  AppTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+
+  # ── 분석 대기열 ─────────────────────────────────────────
+
+  # 실패한 작업은 다시 시도하지 않고 여기로 옮깁니다 (중복 과금 방지, 원인 확인용).
+  AnalysisDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 345600 # 4일
+      SqsManagedSseEnabled: true
+
+  AnalysisQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      # 작업자 제한 시간(300초)보다 길어야 처리 중인 작업이 다시 나오지 않습니다.
+      VisibilityTimeout: 360
+      # 1시간 넘게 기다린 작업은 화면이 이미 포기했으므로 버립니다.
+      MessageRetentionPeriod: 3600
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt AnalysisDeadLetterQueue.Arn
+        maxReceiveCount: 1
+
+  # ── API Gateway ────────────────────────────────────────
+
+  Api:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: !Sub '${AWS::StackName}-api'
+      StageName: prod
+      # 사전 요청(OPTIONS)은 API Gateway가 답합니다. 실제 응답은 Lambda가 허용된 출처만 돌려주고,
+      # 쿠키를 쓰지 않으므로 사전 요청은 모든 출처를 받아도 안전합니다.
+      Cors:
+        AllowOrigin: "'*'"
+        AllowMethods: "'GET,POST,OPTIONS'"
+        AllowHeaders: "'content-type'"
+        MaxAge: "'3600'"
+      # 요청 수 제한. 경로마다 따로 둡니다. 결과 조회는 화면이 2초마다 부르므로 넉넉히,
+      # 분석 접수는 비용이 드는 일이라 좁게 잡습니다.
+      MethodSettings:
+        - ResourcePath: '/*'
+          HttpMethod: '*'
+          ThrottlingRateLimit: 5
+          ThrottlingBurstLimit: 10
+        - ResourcePath: '/~1analyses'
+          HttpMethod: POST
+          ThrottlingRateLimit: 0.2
+          ThrottlingBurstLimit: 3
+        - ResourcePath: '/~1uploads'
+          HttpMethod: POST
+          ThrottlingRateLimit: 0.5
+          ThrottlingBurstLimit: 3
+        - ResourcePath: '/~1analyses~1{id}'
+          HttpMethod: GET
+          ThrottlingRateLimit: 10
+          ThrottlingBurstLimit: 20
+      # API Gateway가 직접 내는 오류에도 CORS와 쉬운 말 메시지를 붙여, 화면이 이유를 보여줄 수 있게 합니다.
+      GatewayResponses:
+        THROTTLED:
+          StatusCode: 429
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: "'*'"
+          ResponseTemplates:
+            application/json: '{"error":{"code":"throttled","message":"지금 요청이 많아요. 잠시 뒤에 다시 시도해 주세요."}}'
+        DEFAULT_4XX:
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: "'*'"
+        DEFAULT_5XX:
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: "'*'"
+
+  # ── Lambda ─────────────────────────────────────────────
+
+  UploadsFunction:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: ../backend
-      Handler: handler.handler
-      MemorySize: 1024
-      # 사진 여러 장을 옮겨 적고 분석하면 1~2분 걸릴 수 있어 넉넉히 둡니다.
-      Timeout: 300
+      Handler: uploads.handler
       Environment:
         Variables:
           UPLOAD_BUCKET: !Ref UploadBucket
-          ALLOWED_ORIGINS: !Join [',', !Ref AllowedOrigins]
-          MODEL_ID: !Ref ModelId
-          FALLBACK_MODEL_ID: !Ref FallbackModelId
       Policies:
-        - S3CrudPolicy:
-            BucketName: !Ref UploadBucket
+        # 업로드 주소를 서명하려면 그 경로에 올리기 권한이 있어야 합니다. 다른 권한은 주지 않습니다.
         - Statement:
             - Effect: Allow
-              Action: bedrock-mantle:CreateInference
-              Resource: '*'
-      FunctionUrlConfig:
-        AuthType: NONE
-        InvokeMode: BUFFERED
-        Cors:
-          AllowOrigins: !Ref AllowedOrigins
-          AllowMethods: [POST]
-          AllowHeaders: [content-type]
-          MaxAge: 3600
+              Action: s3:PutObject
+              Resource: !Sub '${UploadBucket.Arn}/uploads/*'
+      Events:
+        Post:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /uploads
+            Method: POST
     Metadata:
       BuildMethod: esbuild
       BuildProperties:
@@ -103,23 +231,245 @@ Resources:
         Target: es2022
         Minify: true
         EntryPoints:
-          - src/handler.ts
+          - src/handlers/uploads.ts
         OutExtension:
           - .js=.mjs
         # 번들 안의 CommonJS 코드가 require를 쓸 수 있게 합니다.
         Banner:
           - js=import { createRequire } from 'module'; const require = createRequire(import.meta.url);
 
-  # 로그는 2주만 보관합니다. 문서 내용은 로그에 남기지 않습니다.
-  AnalyzeFunctionLogs:
+  StartAnalysisFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: startAnalysis.handler
+      Environment:
+        Variables:
+          QUEUE_URL: !Ref AnalysisQueue
+          DAILY_ANALYSIS_LIMIT: !Ref DailyAnalysisLimit
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:PutItem, dynamodb:UpdateItem]
+              Resource: !GetAtt AppTable.Arn
+            - Effect: Allow
+              Action: sqs:SendMessage
+              Resource: !GetAtt AnalysisQueue.Arn
+      Events:
+        Post:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /analyses
+            Method: POST
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Format: esm
+        Target: es2022
+        Minify: true
+        EntryPoints:
+          - src/handlers/startAnalysis.ts
+        OutExtension:
+          - .js=.mjs
+        # 번들 안의 CommonJS 코드가 require를 쓸 수 있게 합니다.
+        Banner:
+          - js=import { createRequire } from 'module'; const require = createRequire(import.meta.url);
+
+  GetAnalysisFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: getAnalysis.handler
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !GetAtt AppTable.Arn
+      Events:
+        Get:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /analyses/{id}
+            Method: GET
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Format: esm
+        Target: es2022
+        Minify: true
+        EntryPoints:
+          - src/handlers/getAnalysis.ts
+        OutExtension:
+          - .js=.mjs
+        # 번들 안의 CommonJS 코드가 require를 쓸 수 있게 합니다.
+        Banner:
+          - js=import { createRequire } from 'module'; const require = createRequire(import.meta.url);
+
+  AnalysisWorkerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../backend
+      Handler: worker.handler
+      MemorySize: 1024
+      # 사진 여러 장을 옮겨 적고 분석하면 1~2분 걸릴 수 있어 넉넉히 둡니다.
+      Timeout: 300
+      Environment:
+        Variables:
+          UPLOAD_BUCKET: !Ref UploadBucket
+          MODEL_ID: !Ref ModelId
+          FALLBACK_MODEL_ID: !Ref FallbackModelId
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [s3:GetObject, s3:DeleteObject]
+              Resource: !Sub '${UploadBucket.Arn}/uploads/*'
+            - Effect: Allow
+              Action: dynamodb:UpdateItem
+              Resource: !GetAtt AppTable.Arn
+            # TODO(1주차 배포 후): 실제 호출되는 모델 ARN을 확인해 Resource를 그 모델로 좁힙니다.
+            - Effect: Allow
+              Action: bedrock-mantle:CreateInference
+              Resource: '*'
+      Events:
+        Queue:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt AnalysisQueue.Arn
+            BatchSize: 1
+            # 동시에 도는 작업 수의 상한. 계정 동시 실행 한도를 건드리지 않고 비용 상한을 만듭니다.
+            ScalingConfig:
+              MaximumConcurrency: !Ref WorkerMaxConcurrency
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Format: esm
+        Target: es2022
+        Minify: true
+        EntryPoints:
+          - src/handlers/worker.ts
+        OutExtension:
+          - .js=.mjs
+        # 번들 안의 CommonJS 코드가 require를 쓸 수 있게 합니다.
+        Banner:
+          - js=import { createRequire } from 'module'; const require = createRequire(import.meta.url);
+
+  # ── 로그 (2주만 보관, 문서 내용은 남기지 않음) ─────────
+
+  UploadsFunctionLogs:
     Type: AWS::Logs::LogGroup
     Properties:
-      LogGroupName: !Sub /aws/lambda/${AnalyzeFunction}
+      LogGroupName: !Sub /aws/lambda/${UploadsFunction}
       RetentionInDays: 14
+
+  StartAnalysisFunctionLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${StartAnalysisFunction}
+      RetentionInDays: 14
+
+  GetAnalysisFunctionLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${GetAnalysisFunction}
+      RetentionInDays: 14
+
+  AnalysisWorkerFunctionLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AnalysisWorkerFunction}
+      RetentionInDays: 14
+
+  # ── 알림 (이메일을 넣었을 때만) ────────────────────────
+
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Condition: HasAlertEmail
+    Properties:
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref AlertEmail
+
+  # 서버 오류가 5분에 5번 이상
+  ApiServerErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasAlertEmail
+    Properties:
+      AlarmDescription: 쉬운말 API 서버 오류가 늘었어요
+      Namespace: AWS/ApiGateway
+      MetricName: 5XXError
+      Dimensions:
+        - Name: ApiName
+          Value: !Sub '${AWS::StackName}-api'
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+
+  # 호출 수가 5분에 600번 이상 (평소보다 크게 늘었을 때: 누가 마구 부르는 중일 수 있음)
+  ApiTrafficSpikeAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasAlertEmail
+    Properties:
+      AlarmDescription: 쉬운말 API 호출이 갑자기 늘었어요
+      Namespace: AWS/ApiGateway
+      MetricName: Count
+      Dimensions:
+        - Name: ApiName
+          Value: !Sub '${AWS::StackName}-api'
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 600
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+
+  # 작업자 자체가 실패(분석 실패가 아니라 프로그램 오류·시간 초과)
+  WorkerErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasAlertEmail
+    Properties:
+      AlarmDescription: 쉬운말 분석 작업자가 오류로 멈췄어요
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref AnalysisWorkerFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+
+  # 처리하지 못한 작업이 생김
+  DeadLetterAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasAlertEmail
+    Properties:
+      AlarmDescription: 쉬운말 분석 대기열에 처리하지 못한 작업이 있어요
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt AnalysisDeadLetterQueue.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
 
   MonthlyBudget:
     Type: AWS::Budgets::Budget
-    Condition: HasBudgetEmail
+    Condition: HasAlertEmail
     Properties:
       Budget:
         BudgetName: !Sub ${AWS::StackName}-monthly
@@ -136,7 +486,7 @@ Resources:
             ThresholdType: PERCENTAGE
           Subscribers:
             - SubscriptionType: EMAIL
-              Address: !Ref BudgetEmail
+              Address: !Ref AlertEmail
         - Notification:
             NotificationType: FORECASTED
             ComparisonOperator: GREATER_THAN
@@ -144,9 +494,9 @@ Resources:
             ThresholdType: PERCENTAGE
           Subscribers:
             - SubscriptionType: EMAIL
-              Address: !Ref BudgetEmail
+              Address: !Ref AlertEmail
 
 Outputs:
   ApiUrl:
     Description: 화면(frontend/.env.production의 VITE_API_URL)에 넣을 서버 주소
-    Value: !GetAtt AnalyzeFunctionUrl.FunctionUrl
+    Value: !Sub 'https://${Api}.execute-api.${AWS::Region}.amazonaws.com/prod'
