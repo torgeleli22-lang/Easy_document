@@ -5,7 +5,7 @@
       "Sid": "ReadJob",
       "Effect": "Allow",
       "Action": "dynamodb:GetItem",
-      "Resource": "arn:aws:dynamodb:ap-northeast-2:ACCOUNT_ID:table/easydoc-app"
+      "Resource": "arn:aws:dynamodb:ap-northeast-2:ACCOUNT_ID:table/PREFIXeasydoc-app"
     }
   ]
 }

@@ -5,19 +5,19 @@
       "Sid": "ReadAndDeleteUploads",
       "Effect": "Allow",
       "Action": ["s3:GetObject", "s3:DeleteObject"],
-      "Resource": "arn:aws:s3:::easydoc-uploads-ACCOUNT_ID/uploads/*"
+      "Resource": "arn:aws:s3:::BUCKET_NAME/uploads/*"
     },
     {
       "Sid": "UpdateJob",
       "Effect": "Allow",
       "Action": "dynamodb:UpdateItem",
-      "Resource": "arn:aws:dynamodb:ap-northeast-2:ACCOUNT_ID:table/easydoc-app"
+      "Resource": "arn:aws:dynamodb:ap-northeast-2:ACCOUNT_ID:table/PREFIXeasydoc-app"
     },
     {
       "Sid": "ConsumeQueue",
       "Effect": "Allow",
       "Action": ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ChangeMessageVisibility"],
-      "Resource": "arn:aws:sqs:ap-northeast-2:ACCOUNT_ID:easydoc-analysis"
+      "Resource": "arn:aws:sqs:ap-northeast-2:ACCOUNT_ID:PREFIXeasydoc-analysis"
     },
     {
       "Sid": "CallClaudeOnBedrock",
