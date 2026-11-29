@@ -2,7 +2,8 @@ AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
   쉬운말 서버 1단계. API Gateway(REST) 뒤에 역할별 Lambda를 두고, 분석은 대기열(SQS)로
-  비동기 처리합니다. 작업 기록은 DynamoDB에 1시간만 두고, 사진은 S3에 잠깐 두었다가 지웁니다.
+  비동기 처리합니다. 작업 기록은 Aurora PostgreSQL(Serverless v2, Data API)에 1시간만 두고,
+  사진은 S3에 잠깐 두었다가 지웁니다.
 
 Parameters:
   AllowedOrigins:
@@ -45,11 +46,14 @@ Globals:
     Runtime: nodejs22.x
     Architectures: [arm64]
     MemorySize: 256
-    Timeout: 10
+    # Aurora가 일시정지 상태면 깨어나는 데 약 15초가 걸립니다. API Gateway(약 29초) 안에서 기다릴 수 있게 잡습니다.
+    Timeout: 25
     Environment:
       Variables:
-        TABLE_NAME: !Ref AppTable
         ALLOWED_ORIGINS: !Join [',', !Ref AllowedOrigins]
+        DB_CLUSTER_ARN: !GetAtt DbCluster.DBClusterArn
+        DB_SECRET_ARN: !GetAtt DbCluster.MasterUserSecret.SecretArn
+        DB_NAME: easydoc
 
 Resources:
   # ── 저장소 ──────────────────────────────────────────────
@@ -105,29 +109,34 @@ Resources:
               Bool:
                 aws:SecureTransport: 'false'
 
-  # 단일 테이블. 지금은 분석 작업(JOB#)과 하루 분석 횟수(COUNTER#)만 두고,
-  # 3주차에 사용자 데이터(USER#)가 들어옵니다. ttl 속성이 있는 항목은 자동 삭제됩니다.
-  AppTable:
-    Type: AWS::DynamoDB::Table
+  # Aurora PostgreSQL Serverless v2. 쓰지 않으면 0 ACU로 일시정지해 저장 비용만 남습니다.
+  # Data API(EnableHttpEndpoint)로 Lambda가 HTTP로 SQL을 보내므로 Lambda는 VPC 밖에 둡니다.
+  # DB 비밀번호는 RDS가 Secrets Manager에 만들어 관리합니다(ManageMasterUserPassword).
+  # 기본 VPC의 기본 서브넷 그룹을 씁니다. 인바운드 연결은 열지 않습니다(Data API는 VPC를 거치지 않음).
+  # 표는 배포 후 한 번 `npm run db:migrate`로 만듭니다(backend/db/schema.sql).
+  DbCluster:
+    Type: AWS::RDS::DBCluster
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
     Properties:
-      BillingMode: PAY_PER_REQUEST
-      AttributeDefinitions:
-        - AttributeName: PK
-          AttributeType: S
-        - AttributeName: SK
-          AttributeType: S
-      KeySchema:
-        - AttributeName: PK
-          KeyType: HASH
-        - AttributeName: SK
-          KeyType: RANGE
-      TimeToLiveSpecification:
-        AttributeName: ttl
-        Enabled: true
-      PointInTimeRecoverySpecification:
-        PointInTimeRecoveryEnabled: true
-      SSESpecification:
-        SSEEnabled: true
+      Engine: aurora-postgresql
+      DatabaseName: easydoc
+      MasterUsername: easydoc_admin
+      ManageMasterUserPassword: true
+      EnableHttpEndpoint: true
+      StorageEncrypted: true
+      BackupRetentionPeriod: 1
+      ServerlessV2ScalingConfiguration:
+        MinCapacity: 0
+        MaxCapacity: 2
+        SecondsUntilAutoPause: 300
+
+  DbInstance:
+    Type: AWS::RDS::DBInstance
+    Properties:
+      DBClusterIdentifier: !Ref DbCluster
+      DBInstanceClass: db.serverless
+      Engine: aurora-postgresql
 
   # ── 분석 대기열 ─────────────────────────────────────────
 
@@ -250,8 +259,11 @@ Resources:
       Policies:
         - Statement:
             - Effect: Allow
-              Action: [dynamodb:PutItem, dynamodb:UpdateItem]
-              Resource: !GetAtt AppTable.Arn
+              Action: rds-data:ExecuteStatement
+              Resource: !GetAtt DbCluster.DBClusterArn
+            - Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource: !GetAtt DbCluster.MasterUserSecret.SecretArn
             - Effect: Allow
               Action: sqs:SendMessage
               Resource: !GetAtt AnalysisQueue.Arn
@@ -284,8 +296,11 @@ Resources:
       Policies:
         - Statement:
             - Effect: Allow
-              Action: dynamodb:GetItem
-              Resource: !GetAtt AppTable.Arn
+              Action: rds-data:ExecuteStatement
+              Resource: !GetAtt DbCluster.DBClusterArn
+            - Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource: !GetAtt DbCluster.MasterUserSecret.SecretArn
       Events:
         Get:
           Type: Api
@@ -320,14 +335,19 @@ Resources:
           UPLOAD_BUCKET: !Ref UploadBucket
           MODEL_ID: !Ref ModelId
           FALLBACK_MODEL_ID: !Ref FallbackModelId
+          # 작업자는 API Gateway 시간 제한이 없으므로 Aurora가 깨어나기를 더 오래 기다립니다.
+          DB_RESUME_WAIT_MS: '60000'
       Policies:
         - Statement:
             - Effect: Allow
               Action: [s3:GetObject, s3:DeleteObject]
               Resource: !Sub '${UploadBucket.Arn}/uploads/*'
             - Effect: Allow
-              Action: dynamodb:UpdateItem
-              Resource: !GetAtt AppTable.Arn
+              Action: rds-data:ExecuteStatement
+              Resource: !GetAtt DbCluster.DBClusterArn
+            - Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource: !GetAtt DbCluster.MasterUserSecret.SecretArn
             # TODO(1주차 배포 후): 실제 호출되는 모델 ARN을 확인해 Resource를 그 모델로 좁힙니다.
             - Effect: Allow
               Action: bedrock-mantle:CreateInference
@@ -497,6 +517,12 @@ Resources:
               Address: !Ref AlertEmail
 
 Outputs:
+  DbClusterArn:
+    Description: npm run db:migrate의 DB_CLUSTER_ARN
+    Value: !GetAtt DbCluster.DBClusterArn
+  DbSecretArn:
+    Description: npm run db:migrate의 DB_SECRET_ARN
+    Value: !GetAtt DbCluster.MasterUserSecret.SecretArn
   ApiUrl:
     Description: 화면(frontend/.env.production의 VITE_API_URL)에 넣을 서버 주소
     Value: !Sub 'https://${Api}.execute-api.${AWS::Region}.amazonaws.com/prod'

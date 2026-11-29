@@ -286,10 +286,6 @@ a {
   color: var(--color-safe);
 }
 
-.tag--seal {
-  background: var(--color-seal-soft);
-  color: var(--color-seal);
-}
 
 @media (prefers-reduced-motion: reduce) {
   *,

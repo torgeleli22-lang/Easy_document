@@ -1,7 +1,7 @@
 import type { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { AnalysisError } from '../core/errors';
 import { getJob, toView } from '../core/jobs';
-import { env, handle } from '../http';
+import { handle } from '../http';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -14,10 +14,10 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
     const id = event.pathParameters?.id ?? '';
     if (!UUID.test(id)) throw new AnalysisError('bad_request', '요청 형식이 올바르지 않아요.');
 
-    const job = await getJob(env('TABLE_NAME'), id);
+    const job = await getJob(id);
     if (!job) {
       throw new AnalysisError('not_found', '점검 결과를 찾을 수 없어요. 시간이 지나 지워졌을 수 있어요.');
     }
-    return { status: 200, body: toView(job, Date.now()) };
+    return { status: 200, body: toView(job) };
   });
 }

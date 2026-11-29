@@ -2,10 +2,16 @@
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "WriteJobAndDailyCounter",
+      "Sid": "QueryDatabase",
       "Effect": "Allow",
-      "Action": ["dynamodb:PutItem", "dynamodb:UpdateItem"],
-      "Resource": "arn:aws:dynamodb:ap-northeast-2:ACCOUNT_ID:table/PREFIXeasydoc-app"
+      "Action": "rds-data:ExecuteStatement",
+      "Resource": "DB_CLUSTER_ARN"
+    },
+    {
+      "Sid": "ReadDatabaseSecret",
+      "Effect": "Allow",
+      "Action": "secretsmanager:GetSecretValue",
+      "Resource": "DB_SECRET_ARN"
     },
     {
       "Sid": "EnqueueAnalysis",

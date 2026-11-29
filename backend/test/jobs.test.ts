@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { AnalysisResult } from '../../shared/schemas/result';
 import { AnalysisError } from '../src/core/errors';
-import { STALE_AFTER_MS, decodeResult, encodeResult, seoulDate, toView, type JobRecord } from '../src/core/jobs';
+import { rowsOf, toParameters } from '../src/core/db';
+import { STALE_AFTER_MS, toView, withFullText, withoutFullText, type JobRecord } from '../src/core/jobs';
 import { MAX_TEXT_LENGTH, parseAnalyzeRequest } from '../src/core/requests';
 
 const result: AnalysisResult = {
@@ -49,27 +50,51 @@ test('사진 요청: 업로드 id 형식과 장수를 확인한다', () => {
   throwsCode(() => parseAnalyzeRequest({ kind: 'pdf' }), 'bad_request');
 });
 
-test('결과는 압축해 저장하고, 꺼낼 때 전체 글을 구간 순서대로 다시 만든다', () => {
-  const encoded = encodeResult(result);
-  assert.ok(encoded.length > 0);
-  assert.ok(!Buffer.from(encoded).toString('utf8').includes('full_text'));
-  assert.deepEqual(decodeResult(encoded), result);
+test('결과는 전체 글을 빼고 저장하고, 꺼낼 때 구간 순서대로 다시 만든다', () => {
+  const stored = withoutFullText(result);
+  assert.equal('full_text' in stored, false);
+  assert.deepEqual(withFullText(JSON.parse(JSON.stringify(stored))), result);
 });
 
 test('작업 상태: 끝난 작업은 결과를, 너무 오래 멈춘 작업은 시간 초과 실패를 보여준다', () => {
-  const now = 1_800_000_000_000;
-  const base: JobRecord = { id: 'x', status: 'running', createdAt: now, updatedAt: now };
-  assert.deepEqual(toView(base, now + 1000), { status: 'running' });
-  assert.equal(toView(base, now + STALE_AFTER_MS + 1).error?.code, 'timeout');
-  assert.deepEqual(toView({ ...base, status: 'done', result: encodeResult(result) }, now).result, result);
-  const failed = toView({ ...base, status: 'failed', error: { code: 'refused', message: '안 돼요' } }, now);
+  const base: JobRecord = { status: 'running', ageMs: 1000, result: null, error: null };
+  assert.deepEqual(toView(base), { status: 'running' });
+  assert.equal(toView({ ...base, ageMs: STALE_AFTER_MS + 1 }).error?.code, 'timeout');
+  assert.deepEqual(toView({ ...base, status: 'done', result }).result, result);
+  const failed = toView({ ...base, status: 'failed', error: { code: 'refused', message: '안 돼요' } });
   assert.deepEqual(failed, { status: 'failed', error: { code: 'refused', message: '안 돼요' } });
   // 끝난 작업은 오래돼도 결과를 그대로 보여준다
-  assert.equal(toView({ ...base, status: 'done', result: encodeResult(result) }, now + STALE_AFTER_MS * 2).status, 'done');
+  assert.equal(toView({ ...base, status: 'done', result, ageMs: STALE_AFTER_MS * 2 }).status, 'done');
 });
 
-test('하루 분석 횟수는 한국 시간 날짜로 센다', () => {
-  // 2026-11-29 15:30 UTC = 2026-11-30 00:30 KST
-  assert.equal(seoulDate(Date.UTC(2026, 10, 29, 15, 30)), '2026-11-30');
-  assert.equal(seoulDate(Date.UTC(2026, 10, 29, 14, 59)), '2026-11-29');
+test('DB 매개변수: 값은 SQL에 이어 붙이지 않고 형식에 맞는 매개변수로 보낸다', () => {
+  assert.deepEqual(
+    toParameters({
+      id: { uuid: '0b6f1c1e-5d2a-4c3b-9a7e-1f2e3d4c5b6a' },
+      status: 'done',
+      limit: 100,
+      ratio: 0.5,
+      flag: true,
+      error: null,
+      result: { json: { a: 1 } },
+    }),
+    [
+      { name: 'id', value: { stringValue: '0b6f1c1e-5d2a-4c3b-9a7e-1f2e3d4c5b6a' }, typeHint: 'UUID' },
+      { name: 'status', value: { stringValue: 'done' } },
+      { name: 'limit', value: { longValue: 100 } },
+      { name: 'ratio', value: { doubleValue: 0.5 } },
+      { name: 'flag', value: { booleanValue: true } },
+      { name: 'error', value: { isNull: true } },
+      { name: 'result', value: { stringValue: '{"a":1}' }, typeHint: 'JSON' },
+    ],
+  );
+});
+
+test('DB 결과: 열 이름을 붙여 행으로 바꾼다', () => {
+  const rows = rowsOf({
+    columnMetadata: [{ name: 'status' }, { name: 'age_ms' }, { name: 'error' }],
+    records: [[{ stringValue: 'running' }, { longValue: 1200 }, { isNull: true }]],
+  });
+  assert.deepEqual(rows, [{ status: 'running', age_ms: 1200, error: null }]);
+  assert.deepEqual(rowsOf({}), []);
 });

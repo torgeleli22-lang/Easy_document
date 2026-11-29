@@ -12,13 +12,9 @@ export type SourceView =
   | { kind: 'images'; files: File[] }
   | { kind: 'transcript'; fileName: string | null };
 
-/**
- * 입력에 담긴 파일 목록. 사진 여러 장을 받는 형태({ files })와 예전 한 장 형태({ file })를
- * 모두 받아, 백엔드 연결 작업과 어느 쪽이 먼저 합쳐져도 동작하게 합니다.
- */
+/** 입력에 담긴 파일 목록 (사진 여러 장 또는 PDF 한 개). 글 입력이면 빈 목록 */
 export function filesOf(input: AnalysisInput): File[] {
-  const loose = input as unknown as { file?: File; files?: File[] };
-  return loose.files ?? (loose.file ? [loose.file] : []);
+  return input.kind === 'files' ? input.files : [];
 }
 
 export function sourceFromInput(input: AnalysisInput | null): SourceView {

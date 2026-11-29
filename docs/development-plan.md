@@ -54,10 +54,10 @@
   │                                    ▼
   └──▶ API Gateway (REST, 요청 제한 + WAF + Cognito 인증)
          ├ POST /uploads            ─▶ λ upload-urls  ─▶ S3 업로드 주소 (5분)
-         ├ POST /analyses           ─▶ λ analyze-start ─▶ DynamoDB(JOB, 1시간 TTL)
+         ├ POST /analyses           ─▶ λ analyze-start ─▶ Aurora(작업 기록, 하루 횟수)
          │                                  └ SQS 대기열 ─▶ λ analyze-worker ─▶ S3 읽고 삭제
-         │                                                        └▶ Bedrock(Claude) ─▶ DynamoDB(JOB 결과)
-         ├ GET  /analyses/{id}      ─▶ λ analyze-get   ─▶ DynamoDB(JOB)
+         │                                                        └▶ Bedrock(Claude) ─▶ Aurora(결과)
+         ├ GET  /analyses/{id}      ─▶ λ analyze-get   ─▶ Aurora(작업 기록)
          └ /me/documents, /me/tasks ─▶ λ user-data     ─▶ Aurora PostgreSQL (Data API)   ※ 로그인 필요
 
 EventBridge Scheduler (매일 09:00 KST) ─▶ λ reminders ─▶ Aurora(내일 마감) ─▶ SES 이메일
@@ -73,8 +73,7 @@ CloudWatch 알람 · AWS Budgets ─▶ 이메일
 | 서버 | Lambda (Node.js 22, arm64), 역할별 분리 | |
 | 대기열 | SQS + 실패 보관함(DLQ) | 동시 분석 수 상한, 재시도 없음 ([결정 4](#결정-4-분석은-비동기)) |
 | AI | Bedrock Claude Opus 5 (+ 거절 시 Opus 4.8) | 2주차에 Sonnet과 비교 |
-| DB (임시) | DynamoDB: 분석 작업 기록·하루 횟수, TTL 자동 삭제 | ([결정 6](#결정-6-데이터-성격에-따라-db를-나눔)) |
-| DB (사용자 데이터) | Aurora PostgreSQL Serverless v2 + Data API: 문서·할 일·핵심어, 쓰지 않을 때 0 ACU로 일시정지 | 3주차부터 |
+| DB | Aurora PostgreSQL Serverless v2 + Data API 하나로 통일: 분석 작업 기록·하루 횟수(1주차), 문서·할 일·핵심어(3주차). 쓰지 않을 때 0 ACU로 일시정지 | ([결정 6](#결정-6-db는-aurora-postgresql-하나로)) |
 | 파일 | S3 두 곳: 분석용 임시(`uploads/`, 하루 뒤 자동 삭제)와 **원본 보관용**(`originals/{sub}/`, KMS 암호화, 사용자가 지울 때까지) | 원본 보관 추가 |
 | 로그인 | Cognito 사용자 풀 + 관리형 로그인(PKCE) | |
 | 알림 | EventBridge Scheduler + SES | SES 샌드박스: 인증한 주소로만 발송 |
@@ -83,14 +82,14 @@ CloudWatch 알람 · AWS Budgets ─▶ 이메일
 
 ### 데이터 설계
 
-**DynamoDB (임시 데이터, 1주차부터)**
+**분석 작업 (1주차, `backend/db/schema.sql`)**
 
-| PK | SK | 내용 | 비고 |
-| --- | --- | --- | --- |
-| `JOB#{id}` | `JOB` | 분석 상태(접수/진행/완료/실패), gzip 결과 | `ttl` 1시간 뒤 자동 삭제 |
-| `COUNTER#analyses#{날짜}` | `COUNTER` | 한국 시간 하루 분석 수 | `ttl` 이틀 뒤 자동 삭제 |
+| 표 | 내용 | 비고 |
+| --- | --- | --- |
+| `analysis_jobs` | 분석 상태(접수/진행/완료/실패), 결과(jsonb), 오류 | 1시간 지난 기록은 새 작업을 받을 때 지움 |
+| `analysis_daily_counts` | 한국 시간 하루 분석 수 | "올리기 + 상한 확인"을 한 SQL 문장으로(동시 요청에도 상한 유지) |
 
-**Aurora PostgreSQL (사용자 데이터, 3주차부터)**
+**사용자 데이터 (3주차, 같은 DB에 표 추가)**
 
 ```sql
 create table documents (
@@ -179,12 +178,13 @@ order by t.deadline;
 
 ### 1주차: 서버 1단계와 첫 배포 (12/2 ~ 12/8)
 
-- [x] SAM 템플릿 재구성: API Gateway REST, DynamoDB 테이블, Lambda 4개로 분리
+- [x] SAM 템플릿 재구성: API Gateway REST, DB, Lambda 4개로 분리
 - [x] 비동기 분석: `POST /analyses` → 202 + 작업 id, **SQS 대기열**로 작업자에 전달(재시도 없음, 실패는 DLQ), `GET /analyses/{id}` (계획 변경: [결정 4](#결정-4-분석은-비동기))
 - [x] 화면: 결과를 2초 간격으로 조회(최대 5분), 접수/분석 중 단계 표시
 - [x] 요청 제한: 경로별 (분석 접수 초당 0.2건·순간 3건, 결과 조회 초당 10건), 동시 분석 3개
-- [x] (추가) **하루 분석 상한**(기본 100건, DynamoDB 원자적 카운터): 요금 폭탄의 실제 차단선
-- [x] 권한 최소화: Lambda마다 필요한 동작만, S3는 `uploads/*`만, DynamoDB는 필요한 동작만
+- [x] (추가) **하루 분석 상한**(기본 100건, SQL 한 문장으로 원자적 증가): 요금 폭탄의 실제 차단선
+- [x] 권한 최소화: Lambda마다 필요한 동작만, S3는 `uploads/*`만, DB는 이 클러스터의 Data API와 그 비밀 하나만
+- [x] (변경) **DB를 Aurora PostgreSQL 하나로 통일**: DynamoDB 제거, Data API 연결, 깨어나는 동안 서버는 기다렸다 재시도하고 화면은 "서버를 깨우고 있어요" 안내 후 재시도, 스키마와 `npm run db:migrate`, 실제 PostgreSQL로 모든 SQL 시험
 - [ ] 권한 최소화 남은 것: Bedrock 호출 권한을 실제 모델 ARN으로 좁히기 (첫 배포 후 ARN 확인)
 - [x] S3 HTTPS 강제, CloudWatch 알람(서버 오류, 호출 급증, 작업자 오류, 처리 못 한 작업) → 이메일
 - [x] 검증: cfn-lint·`sam validate`·`sam build` 통과, 묶인 Lambda 오프라인 시험, 가짜 API로 화면 흐름 시험
@@ -211,10 +211,8 @@ order by t.deadline;
 
 ### 3주차: 로그인과 동기화 (12/16 ~ 12/22)
 
-- [ ] 👤 (2주차 중 미리) 학교 계정에서 RDS/Aurora, VPC 서브넷·보안 그룹, Secrets Manager 생성이 허용되는지 확인
-- [ ] **Aurora PostgreSQL Serverless v2** 클러스터(최소 0 ACU, 자동 일시정지), Data API 켜기, DB 자격 증명은 Secrets Manager
-- [ ] 스키마 만들기 스크립트(§3 데이터 설계)와 쿼리 테스트
-- [ ] 깨어나는 지연 대응: Data API의 `DatabaseResumingException`은 잠시 뒤 다시 시도, 화면은 기기에 저장해 둔 데이터를 먼저 보여 주고 뒤에서 동기화
+- [ ] 사용자 데이터 표(§3)를 `schema.sql`에 추가하고 쿼리 테스트(실제 PostgreSQL)
+- [ ] 화면은 기기에 저장해 둔 데이터를 먼저 보여 주고 뒤에서 서버와 동기화(DB가 깨어나는 지연을 가림)
 - [ ] Cognito 사용자 풀, 관리형 로그인(이메일), API 인증 연결
 - [ ] `/me/documents`, `/me/tasks` API (사용자 본인 데이터만 접근)
 - [ ] 화면: 로그인/로그아웃, 로그인 시 서버 저장, 비로그인은 지금처럼 기기 저장
@@ -268,7 +266,7 @@ order by t.deadline;
 - [ ] 저장 전 글 결과의 개인정보 가림, 로그에 문서 내용 없음
 - [ ] 원본 보관: KMS 암호화, 공개 접근 차단, 본인만 짧은 임시 주소로 열람, 문서·계정 삭제 시 함께 삭제
 - [ ] 마감 알림 메일·공유 문구에는 할 일 제목과 날짜만 (원본·개인정보 미포함)
-- [ ] 모든 저장소 암호화(S3, DynamoDB, Aurora 저장 암호화), HTTPS 강제
+- [ ] 모든 저장소 암호화(S3, Aurora 저장 암호화), HTTPS 강제
 - [ ] 회원 탈퇴 시 전체 삭제, 처리방침 페이지
 - [ ] `main` 보호, CI 필수, Dependabot
 
@@ -295,9 +293,9 @@ API Gateway는 응답을 약 30초까지만 기다리는데 사진 분석은 1~2
 처음 계획은 작업자 Lambda에 "예약 동시성 5"를 거는 것이었습니다. 그런데 새 AWS 계정은 계정 전체 동시 실행 한도가 10이고, 예약 후에도 10을 남겨야 해서 **배포가 실패**합니다. SQS 이벤트 소스의 `MaximumConcurrency`는 계정 한도와 상관없이 동시 처리 수를 묶을 수 있어 대신 씁니다.
 - 실패한 메시지는 다시 시도하지 않고 DLQ로 보냅니다(`maxReceiveCount: 1`).
 - 작업 기록의 상태를 "대기 → 진행"으로 바꿀 때 조건을 걸어, 같은 메시지가 두 번 와도 분석은 한 번만 합니다.
-- 결과는 gzip으로 압축해 DynamoDB 항목 한도(400KB)를 피합니다.
+- 결과는 jsonb로 저장하고, 원문 구간을 이은 전체 글(full_text)은 저장하지 않고 꺼낼 때 다시 만듭니다.
 
-**함께 추가: 하루 분석 상한.** 요청 수 제한은 순간적인 폭주만 막습니다. 하루 종일 조금씩 두드리는 호출은 못 막습니다. 그래서 DynamoDB 원자적 카운터로 한국 시간 하루 분석 수를 세고, 상한(기본 100건)을 넘으면 거절합니다. 예산 "알림"이 아니라 비용의 "차단선"입니다.
+**함께 추가: 하루 분석 상한.** 요청 수 제한은 순간적인 폭주만 막습니다. 하루 종일 조금씩 두드리는 호출은 못 막습니다. 그래서 한국 시간 하루 분석 수를 세고, 상한(기본 100건)을 넘으면 거절합니다. "올리기 + 상한 확인"을 SQL 한 문장(`insert … on conflict … where count < 상한 returning`)으로 해서 동시 요청에도 상한을 넘지 않습니다. 예산 "알림"이 아니라 비용의 "차단선"입니다.
 
 ### 결정 5. 저장 원칙 변경
 로그인한 사용자의 일정·보관함을 서버에 저장합니다. 여러 기기 동기화와 마감 알림에 꼭 필요하기 때문입니다.
@@ -315,28 +313,26 @@ API Gateway는 응답을 약 30초까지만 기다리는데 사진 분석은 1~2
 - 문서를 지우면 원본도, 탈퇴하면 전부 지웁니다.
 - 알림 메일에는 할 일과 날짜만 넣습니다.
 
-### 결정 6. 데이터 성격에 따라 DB를 나눔
-**2026-11-29 변경: 사용자 데이터는 Aurora PostgreSQL, 임시 데이터는 DynamoDB.** (처음 결정은 전부 DynamoDB였음)
+### 결정 6. DB는 Aurora PostgreSQL 하나로
+**2026-11-29 두 번 바뀜.** 처음엔 전부 DynamoDB → 같은 날 "임시 데이터는 DynamoDB, 사용자 데이터는 Aurora"로 나눔 → 사용자 결정으로 **Aurora 하나로 통일**.
 
-| 데이터 | DB | 이유 |
-| --- | --- | --- |
-| 분석 작업 기록, 하루 분석 횟수 (임시) | DynamoDB | 조회는 id로 하나 찾기뿐, 1시간·이틀 뒤 자동 삭제(TTL 기본 기능), 깨어나는 지연이 없어 분석 요청 길목에 둘 수 있음 |
-| 문서, 할 일, 핵심어, 원본 목록 (오래 보관) | Aurora PostgreSQL Serverless v2 + Data API | 달력·일정·보관함 화면은 날짜 범위·상태 조건·정렬·집계·핵심어 검색이 핵심이고, 기능이 늘수록 조회도 늘어남 → SQL이 기능 확장에 유리 |
+**Aurora PostgreSQL Serverless v2 + Data API를 고른 이유**
+- 달력·일정·보관함 화면은 날짜 범위·상태 조건·정렬·집계·핵심어 검색이 핵심이고, 기능이 늘수록 조회도 늘어남 → SQL이 기능 확장에 유리
+- DB가 하나라 만들 것·관리할 것·배울 것이 줄고, 모든 데이터를 같은 방식(SQL)으로 다룸
+- **Serverless v2 + 최소 0 ACU**: 쓰지 않을 때 자동 일시정지되어 저장 비용만 남음(상시 인스턴스 RDS는 켜 두기만 해도 월 $15~25)
+- **Data API**: Lambda가 HTTP로 SQL을 보냄 → Lambda를 VPC 밖에 그대로 둘 수 있고(NAT 비용 없음), 연결 수 관리가 필요 없음
 
-Aurora를 고른 이유와 형태:
-- **Serverless v2 + 최소 0 ACU**: 쓰지 않을 때 자동 일시정지되어 저장 비용만 남음(상시 인스턴스 RDS는 켜 두기만 해도 월 $15~25).
-- **Data API**: Lambda가 HTTP로 SQL을 보냄 → Lambda를 VPC 밖에 그대로 둘 수 있고(NAT 비용 없음), 연결 수 관리가 필요 없음.
+**검토한 대안**
+- 전부 DynamoDB: 키 조회·자동 삭제(TTL)에 강하고 깨어나는 지연이 없지만, 새 조회마다 보조 인덱스를 설계해야 하고 집계·검색이 약함
+- DynamoDB + Aurora 함께: 분석 경로에 지연이 없지만 DB가 둘이라 복잡함
+- RDS(상시 인스턴스): 상시 비용과 VPC·연결 관리 부담
+- Aurora DSQL: 비교적 새 서비스라 지역·기능 제약 확인이 필요
 
-검토한 대안:
-- 전부 DynamoDB: 가장 단순하지만, 새 조회마다 보조 인덱스를 설계해야 하고 집계·검색이 약함.
-- 전부 Aurora: DB가 하나라 단순하지만, 분석 경로에 일시정지 후 깨어나는 지연(약 15초)이 들어가고 1시간 뒤 삭제를 직접 만들어야 함.
-- RDS(상시 인스턴스): 상시 비용과 VPC·연결 관리 부담.
-- Aurora DSQL: 조건은 맞지만 비교적 새 서비스라 지역·기능 제약 확인이 필요하고 TTL이 없음.
-
-감수하는 점:
-- DB가 두 개라 관리할 것이 늘어남.
-- Aurora용 VPC·서브넷·보안 그룹·Secrets Manager 설정이 필요함.
-- 일시정지 후 첫 요청이 약 15초 걸림. 사용자 데이터 화면은 기기 저장분을 먼저 보여 주는 방식(로컬 우선)으로 가림.
+**감수하는 점과 대응**
+- 일시정지 후 첫 요청이 약 15초 걸림 → 서버는 `DatabaseResumingException`이면 기다렸다 다시 시도(API Lambda는 20초, 작업자는 60초까지), 화면은 503 `waking`이면 "서버를 깨우고 있어요"를 보여 주고 다시 보냄
+- 1시간 뒤 자동 삭제(TTL)가 없음 → 새 작업을 받을 때 지난 기록을 지우고, 조회할 때도 1시간 지난 기록은 보이지 않게 함
+- Aurora용 VPC(기본값)·Secrets Manager가 필요함
+- Data API 안의 SQL에서는 `::` 형 변환 대신 `cast(… as …)`를 씀(`:이름` 매개변수와 헷갈리지 않게)
 
 ### 결정 7. 개인정보 가림 지점
 서버 저장이 생기므로 서버에서도 가립니다. 이를 위해 서버가 `shared/`의 실제 코드를 쓸 수 있도록 빌드 구조를 정리합니다(npm workspaces 또는 SAM 빌드 경로 조정). 지금은 SAM이 `backend/`만 복사해서 묶기 때문에 타입만 공유하고 있습니다(`sam build` 로그의 `CopySource` 단계에서 확인). 서버 저장이 시작되는 3주차에 합니다.
@@ -347,9 +343,9 @@ Aurora를 고른 이유와 형태:
 | --- | --- | --- |
 | Bedrock (문서 100건) | 약 $15~25 | 사진 문서 1건 입력 1만·출력 5천 토큰 안팎 가정 |
 | WAF | 약 $6 | 웹 ACL 1개 + 규칙 1~2개 |
-| API Gateway, Lambda, DynamoDB, S3, SES, Cognito | $1 미만 | 사용량이 작아 대부분 무료 사용량 안 |
+| API Gateway, Lambda, SQS, S3, SES, Cognito | $1 미만 | 사용량이 작아 대부분 무료 사용량 안 |
 | KMS 키 (원본 암호화) | 약 $1 | 고객 관리 키 1개 월 $1 + 요청당 소액 |
-| Aurora Serverless v2 (3주차~) | 약 $1~5 | 일시정지 중에는 저장 비용만. 깨어 있는 동안 ACU 시간 과금. 일시정지까지의 대기 시간에 따라 달라짐 |
+| Aurora Serverless v2 | 약 $1~5 | 일시정지 중에는 저장 비용만. 깨어 있는 동안 ACU 시간 과금. 일시정지까지의 대기 시간에 따라 달라짐 |
 | Secrets Manager | 약 $0.4 | DB 자격 증명 1개 |
 | S3 원본 보관 | 거의 0 | 문서 1건 약 1MB, 1,000건이어도 1GB |
 | **합계** | **약 $23~42** | |
@@ -366,8 +362,8 @@ Aurora를 고른 이유와 형태:
 | SES 샌드박스 제한 | 알림을 아무에게나 못 보냄 | 포트폴리오 시연은 인증한 주소로 충분. 필요하면 운영 승인 신청 |
 | 혼자 하는 일정 부족 | 범위 미달 | §2의 빼는 순서대로 범위 축소, 마지막 주 후반 여유분 |
 | 로그인 도입으로 복잡도 증가 | 버그·보안 실수 | 비로그인 흐름 유지, 사용자 데이터 접근 테스트 필수 |
-| 학교 계정에서 Aurora·VPC·Secrets Manager가 막혀 있음 | 3주차 진행 불가 | 2주차 중 미리 확인. 막히면 관리자에게 요청하거나, 사용자 데이터도 DynamoDB로 대체(조회는 보조 인덱스로) |
-| Aurora 일시정지 후 깨어나는 지연(약 15초) | 첫 화면이 느림 | 기기 저장분을 먼저 보여 주고 뒤에서 동기화, `DatabaseResumingException` 재시도 |
+| 학교 계정에서 Aurora·Secrets Manager가 막혀 있음 | 서버 전체 진행 불가 | 콘솔 2단계에서 바로 드러남. 막히면 관리자에게 요청, 안 되면 개인 계정 또는 DB 재검토 |
+| Aurora 일시정지 후 깨어나는 지연(약 15초) | 오랜만의 첫 분석 접수·첫 화면이 느림 | 서버·화면 양쪽 재시도와 안내 문구, 사용자 데이터는 기기 저장분을 먼저 보여 줌 |
 
 ## 10. 작업 방식
 

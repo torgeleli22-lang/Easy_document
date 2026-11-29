@@ -339,12 +339,6 @@ details.deadline-group > summary {
   border-color: var(--color-border-strong);
 }
 
-.month__cell--outside {
-  background: transparent;
-  color: var(--color-text-muted);
-  opacity: 0.6;
-}
-
 .month__cell--today .month__day {
   display: inline-grid;
   place-items: center;
