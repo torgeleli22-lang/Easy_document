@@ -1,0 +1,9 @@
+[
+  {
+    "AllowedMethods": ["POST"],
+    "AllowedOrigins": ["https://torgeleli22-lang.github.io", "http://localhost:5173"],
+    "AllowedHeaders": ["*"],
+    "ExposeHeaders": [],
+    "MaxAgeSeconds": 3000
+  }
+]

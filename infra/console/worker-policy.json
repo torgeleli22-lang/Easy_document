@@ -1,0 +1,29 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadAndDeleteUploads",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:DeleteObject"],
+      "Resource": "arn:aws:s3:::easydoc-uploads-ACCOUNT_ID/uploads/*"
+    },
+    {
+      "Sid": "UpdateJob",
+      "Effect": "Allow",
+      "Action": "dynamodb:UpdateItem",
+      "Resource": "arn:aws:dynamodb:ap-northeast-2:ACCOUNT_ID:table/easydoc-app"
+    },
+    {
+      "Sid": "ConsumeQueue",
+      "Effect": "Allow",
+      "Action": ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ChangeMessageVisibility"],
+      "Resource": "arn:aws:sqs:ap-northeast-2:ACCOUNT_ID:easydoc-analysis"
+    },
+    {
+      "Sid": "CallClaudeOnBedrock",
+      "Effect": "Allow",
+      "Action": "bedrock-mantle:CreateInference",
+      "Resource": "*"
+    }
+  ]
+}

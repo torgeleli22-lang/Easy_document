@@ -65,7 +65,9 @@ npm test
 | `GET /analyses/{id}` | `handlers/getAnalysis.ts` | 작업 상태와 결과 |
 | (SQS) | `handlers/worker.ts` | 사진 읽고 지우기, Bedrock 분석, 결과 기록. 다시 시도하지 않음 |
 
-서버를 올리는 방법은 [`infra/README.md`](infra/README.md)에 있습니다.
+서버를 올리는 방법은 두 가지입니다.
+- 콘솔에서 하나씩 직접: [`docs/aws-console-guide.md`](docs/aws-console-guide.md) (구성 이유, 붙여넣을 설정, 단계별 확인)
+- 명령 한 줄(SAM): [`infra/README.md`](infra/README.md)
 - 문서 종류 확신도가 낮으면 후보를 함께 돌려주고, 사용자가 고른 종류(`doc_type_hint`)를 받아 다시 점검합니다.
 
 결과 화면에서 워드(.docx) 파일을 내려받을 수 있습니다. 원본을 문서에 싣고
