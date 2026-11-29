@@ -16,13 +16,11 @@ const sqs = new SQSClient({});
 export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayProxyResult> {
   return handle(event, async () => {
     const request = parseAnalyzeRequest(parseBody(event));
-    const table = env('TABLE_NAME');
-    const now = Date.now();
 
-    await reserveDailySlot(table, Number(process.env.DAILY_ANALYSIS_LIMIT ?? 0), now);
+    await reserveDailySlot(Number(process.env.DAILY_ANALYSIS_LIMIT ?? 0));
 
     const id = randomUUID();
-    await createJob(table, id, now);
+    await createJob(id);
     await sqs.send(
       new SendMessageCommand({
         QueueUrl: env('QUEUE_URL'),

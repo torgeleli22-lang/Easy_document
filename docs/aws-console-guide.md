@@ -15,8 +15,7 @@
 | API Gateway (REST) | 서버의 정문 | 경로별 요청 수 제한, WAF 연결(4주차), 나중에 Cognito 로그인 검사 | HTTP API: 더 싸지만 WAF를 바로 붙일 수 없음. Lambda 함수 URL: 요청 수 제한이 없음 |
 | Lambda 4개 | 실제 일 | 요청이 없으면 비용 0, 역할별로 권한을 따로 줄 수 있음 | EC2·컨테이너: 늘 켜져 있어 비용이 들고 관리할 것이 많음 |
 | SQS (+ DLQ) | 분석 작업 대기줄 | API Gateway는 응답을 약 30초만 기다리는데 분석은 1~2분. 동시 처리 수를 묶어 비용 상한을 만들고, 실패를 다시 시도하지 않아 중복 과금을 막음 | Lambda 비동기 호출 + 예약 동시성: 새 계정은 동시 실행 한도(10) 때문에 예약을 걸면 만들어지지 않음 |
-| DynamoDB | 분석 작업 기록, 하루 분석 횟수 (임시 데이터) | id로 하나 찾기만 하고 1시간 뒤 자동 삭제(TTL)되는 데이터. 쓴 만큼만 과금, VPC 불필요, 깨어나는 지연 없음 | Aurora: 일시정지 후 깨어날 때 약 15초 → 분석 요청 길목에는 맞지 않음 |
-| Aurora PostgreSQL Serverless v2 + Data API (3주차) | 사용자 문서·할 일·핵심어 | 달력·일정·보관함은 날짜 범위·정렬·집계·핵심어 검색이 핵심 → SQL이 기능 확장에 유리. 0 ACU 일시정지로 놀 때 비용 최소, Data API로 Lambda는 VPC 밖 | RDS 상시 인스턴스: 월 $15~25 상시 비용, 연결 관리. 전부 DynamoDB: 집계·검색이 약함 |
+| Aurora PostgreSQL Serverless v2 + Data API | 분석 작업 기록, 하루 분석 횟수, (3주차) 사용자 문서·할 일·핵심어 | 달력·일정·보관함은 날짜 범위·정렬·집계·핵심어 검색이 핵심 → SQL이 기능 확장에 유리. DB를 하나로 통일. 0 ACU 일시정지로 놀 때 비용 최소, Data API로 Lambda는 VPC 밖 | DynamoDB: 키 조회·자동 삭제에 강하지만 집계·검색이 약하고 DB가 둘이 됨. RDS 상시 인스턴스: 월 $15~25 상시 비용, 연결 관리 |
 | S3 | 사진 임시 보관 | 브라우저가 서버를 거치지 않고 직접 올림. API Gateway 요청 한도(10MB)로는 사진 여러 장을 못 받음 | 사진을 API로 직접 보내기: 크기 한도에 걸리고 Lambda 비용이 늘어남 |
 | Bedrock | Claude 호출 | API 키 없이 IAM 권한으로 호출 → 유출될 비밀키가 없음. **Lambda 실행 역할에만 권한을 줘서 Lambda 코드로만 접근 가능** | Anthropic API 직접 호출: 키 보관·교체 부담 |
 | CloudWatch + SNS + Budgets | 감시와 알림 | 오류·호출 급증·처리 못 한 작업·예산을 이메일로 | — |
@@ -68,7 +67,7 @@ echo 'export PREFIX=여기에_사용자이름-' >> ~/.bashrc && source ~/.bashrc
 echo "export PREFIX= BUCKET_NAME=easydoc-uploads-$(aws sts get-caller-identity --query Account --output text)" >> ~/.bashrc && source ~/.bashrc
 ```
 
-아래 표에 나오는 이름은 모두 `{접두사}`를 붙여서 만드세요. 예: `{접두사}easydoc-app` → `sgu-000000-easydoc-app`.
+아래 표에 나오는 이름은 모두 `{접두사}`를 붙여서 만드세요. 예: `{접두사}easydoc-db` → `sgu-000000-easydoc-db`.
 
 ---
 
@@ -129,30 +128,65 @@ B=${BUCKET_NAME:-${PREFIX}easydoc-uploads}; aws s3api get-public-access-block --
 
 ---
 
-## 2단계. DynamoDB: 작업 기록 테이블
+## 2단계. Aurora PostgreSQL: 데이터베이스
 
-### 2-1. 테이블 만들기
-**DynamoDB** → **테이블 생성**
+분석 작업 기록과 하루 분석 횟수를 둡니다(3주차부터 사용자 문서·할 일도). 쓰지 않으면 **0 ACU로 일시정지**해서 저장 비용만 남고,
+첫 요청이 오면 약 15초 걸려 깨어납니다. 서버와 화면은 그동안 기다렸다 다시 시도하도록 만들어 두었습니다.
 
-| 항목 | 값 |
-| --- | --- |
-| 테이블 이름 | `{접두사}easydoc-app` |
-| 파티션 키 | `PK` (문자열) |
-| 정렬 키 | `SK` (문자열) |
-| 테이블 설정 | **설정 사용자 지정** → 용량 모드 **온디맨드** |
+### 2-1. 클러스터 만들기
+**Aurora and RDS** → **데이터베이스 생성** → **표준 생성**. 만드는 데 10~15분 걸립니다.
 
-### 2-2. 자동 삭제(TTL)와 백업
-테이블 → **추가 설정** 탭
-- **TTL(Time to Live)** → 켜기 → 속성 이름 `ttl`
-- **특정 시점으로 복구(PITR)** → 켜기
+| 항목 | 값 | 이유 |
+| --- | --- | --- |
+| 엔진 유형 | **Aurora (PostgreSQL Compatible)** | |
+| 엔진 버전 | 기본값(가장 최근) | 0 ACU 일시정지와 Data API를 지원하는 버전 |
+| 템플릿 | 개발/테스트 | |
+| DB 클러스터 식별자 | `{접두사}easydoc-db` | |
+| 마스터 사용자 이름 | `easydoc_admin` | |
+| 자격 증명 관리 | **AWS Secrets Manager에서 관리** | 비밀번호를 사람이 보지 않고, Lambda는 비밀을 읽을 권한만 받음 |
+| 클러스터 스토리지 구성 | Aurora Standard | 사용량이 적을 때 더 쌈 |
+| 인스턴스 구성 | **Serverless v2**, 최소 **0 ACU**, 최대 **2 ACU** | 놀 때 0, 바쁠 때도 2를 넘지 않음(비용 상한) |
+| 자동 일시 중지 | 켬, **5분**(300초) 뒤 | 마지막 요청 5분 뒤 잠듦 |
+| 가용성 및 내구성 | Aurora 복제본 생성 안 함 | 포트폴리오 규모 |
+| 컴퓨팅 리소스 | EC2 연결 안 함 | |
+| VPC / 서브넷 그룹 | 기본값 | Lambda는 Data API로 붙으므로 VPC 안 경로가 필요 없음 |
+| 퍼블릭 액세스 | **아니요** | 인터넷에서 DB 포트로 직접 접속 불가 |
+| VPC 보안 그룹 | 기본값 (인바운드 규칙 추가 안 함) | |
+| **RDS Data API** | **☑ 활성화** | Lambda가 HTTP로 SQL을 보내는 통로. 꼭 켜세요 |
+| 추가 구성 → 초기 데이터베이스 이름 | `easydoc` | |
+| 백업 보존 기간 | 1일 | |
+| 암호화 | 활성화(기본값) | |
+| 삭제 방지 | 끔 | 4주차에 지우고 SAM으로 다시 만들 예정 |
+
+> 학교 계정에서 "자격 증명 관리: Secrets Manager"로 만들 때 권한 오류가 나면, 오류 메시지를 그대로 Claude에게 보여 주세요.
+> RDS가 자동으로 만드는 비밀의 이름(`rds!cluster-…`)이 이름 규칙과 부딪힐 수 있습니다.
+
+### 2-2. 클러스터 정보를 CloudShell에 저장
+상태가 **사용 가능**이 되면 CloudShell에서 실행합니다. 이후 단계가 이 값을 씁니다.
+
+```bash
+read -r CLUSTER_ARN SECRET_ARN < <(aws rds describe-db-clusters --db-cluster-identifier ${PREFIX}easydoc-db --query 'DBClusters[0].[DBClusterArn,MasterUserSecret.SecretArn]' --output text) && printf 'export DB_CLUSTER_ARN=%s DB_SECRET_ARN=%s DB_NAME=easydoc\n' "$CLUSTER_ARN" "$SECRET_ARN" >> ~/.bashrc && source ~/.bashrc && echo "$DB_CLUSTER_ARN" && echo "$DB_SECRET_ARN"
+```
+
+두 줄(`arn:aws:rds:…:cluster:…`, `arn:aws:secretsmanager:…`)이 출력되면 됩니다. `None`이 나오면 2-1의 자격 증명 관리 설정을 확인하세요.
+
+### 2-3. 표 만들기
+`backend/db/schema.sql`을 실행합니다. 여러 번 실행해도 안전합니다. 처음에는 DB가 깨어나느라 30초쯤 기다릴 수 있습니다.
+
+```bash
+cd ~/Easy_document/backend && npm ci && npm run db:migrate
+```
+
+`✓ create table …` 세 줄과 `완료: 문장 3개`가 나오면 됩니다.
+(콘솔로 하려면: **Aurora and RDS** → **쿼리 편집기** → 클러스터 `{접두사}easydoc-db`, Secrets Manager ARN, 데이터베이스 `easydoc`로 연결 → `schema.sql` 내용을 붙여넣고 실행)
 
 ✅ 확인:
 
 ```bash
-aws dynamodb describe-time-to-live --table-name ${PREFIX}easydoc-app
+aws rds-data execute-statement --resource-arn "$DB_CLUSTER_ARN" --secret-arn "$DB_SECRET_ARN" --database easydoc --sql "select table_name from information_schema.tables where table_schema = 'public' order by 1" --query 'records[*][0].stringValue' --output text
 ```
 
-`"TimeToLiveStatus": "ENABLED"`(또는 `ENABLING`), `"AttributeName": "ttl"`이면 통과입니다.
+`analysis_daily_counts  analysis_jobs`가 나오면 통과입니다.
 
 ---
 
@@ -225,9 +259,9 @@ cd ~/Easy_document/backend && npm ci && npm run package && ls dist/*.zip
 
 | 함수 이름 | 핸들러 | 메모리 | 제한 시간 | 권한 파일 |
 | --- | --- | --- | --- | --- |
-| `{접두사}easydoc-uploads` | `uploads.handler` | 256MB | 10초 | `uploads-policy.json` |
-| `{접두사}easydoc-start-analysis` | `startAnalysis.handler` | 256MB | 10초 | `start-analysis-policy.json` |
-| `{접두사}easydoc-get-analysis` | `getAnalysis.handler` | 256MB | 10초 | `get-analysis-policy.json` |
+| `{접두사}easydoc-uploads` | `uploads.handler` | 256MB | **25초** | `uploads-policy.json` |
+| `{접두사}easydoc-start-analysis` | `startAnalysis.handler` | 256MB | **25초** | `start-analysis-policy.json` |
+| `{접두사}easydoc-get-analysis` | `getAnalysis.handler` | 256MB | **25초** | `get-analysis-policy.json` |
 | `{접두사}easydoc-analysis-worker` | `worker.handler` | **1024MB** | **5분** | `worker-policy.json` |
 
 ### 5-1. 함수마다 할 일 (네 번 반복)
@@ -259,7 +293,10 @@ cd ~/Easy_document/backend && npm ci && npm run package && ls dist/*.zip
 
 | 함수 | 키 | 값 |
 | --- | --- | --- |
-| 모두 | `TABLE_NAME` | `{접두사}easydoc-app` |
+| start-analysis, get-analysis, worker | `DB_CLUSTER_ARN` | 2-2에서 출력된 `arn:aws:rds:…` (CloudShell에서 `echo $DB_CLUSTER_ARN`) |
+| start-analysis, get-analysis, worker | `DB_SECRET_ARN` | 2-2에서 출력된 `arn:aws:secretsmanager:…` (`echo $DB_SECRET_ARN`) |
+| start-analysis, get-analysis, worker | `DB_NAME` | `easydoc` |
+| worker | `DB_RESUME_WAIT_MS` | `60000` (작업자는 DB가 깨어나기를 1분까지 기다림) |
 | 모두 | `ALLOWED_ORIGINS` | `https://torgeleli22-lang.github.io,http://localhost:5173` |
 | uploads, worker | `UPLOAD_BUCKET` | `{접두사}easydoc-uploads` |
 | start-analysis | `QUEUE_URL` | `https://sqs.ap-northeast-2.amazonaws.com/계정번호/{접두사}easydoc-analysis` |
@@ -283,7 +320,7 @@ cd ~/Easy_document/backend && npm ci && npm run package && ls dist/*.zip
 
 ✅ 확인: 콘솔 **테스트** 탭에서 이벤트를 만들어 실행합니다. 아직 API Gateway가 없어도 Lambda만으로 서버 전체를 시험할 수 있습니다.
 
-1. `{접두사}easydoc-get-analysis`에 아래 이벤트 → **404 "점검 결과를 찾을 수 없어요"** 가 나오면 DynamoDB 권한까지 정상입니다(403이나 500이면 권한·환경 변수 확인).
+1. `{접두사}easydoc-get-analysis`에 아래 이벤트 → **404 "점검 결과를 찾을 수 없어요"** 가 나오면 Aurora(Data API) 권한까지 정상입니다(403이나 500이면 권한·환경 변수 확인. DB가 자고 있으면 첫 실행은 15초쯤 걸리거나 503 "서버를 깨우고 있어요"가 나올 수 있으니 한 번 더 실행).
    ```json
    {"headers":{"origin":"https://torgeleli22-lang.github.io"},"pathParameters":{"id":"00000000-0000-4000-8000-000000000000"}}
    ```
@@ -453,7 +490,9 @@ aws cloudwatch describe-alarms --alarm-name-prefix ${PREFIX}easydoc --query 'Met
 | --- | --- |
 | 무엇을 만들든 `explicit deny in an identity-based policy` | 이름 규칙(0-4). 접두사를 붙였는지, `echo $PREFIX`가 비어 있지 않은지 |
 | Lambda 테스트에서 500 `서버에 문제가 생겼어요` | 그 함수의 CloudWatch 로그. `환경 변수 …이(가) 없습니다`면 5-2 확인 |
-| `AccessDeniedException` | 오류 메시지의 동작 이름(`dynamodb:PutItem` 등)이 그 함수의 인라인 정책에 있는지, 계정 번호가 맞는지 |
+| `AccessDeniedException` | 오류 메시지의 동작 이름(`rds-data:ExecuteStatement`, `secretsmanager:GetSecretValue` 등)이 그 함수의 인라인 정책에 있는지, ARN이 맞는지 |
+| 503 `서버를 깨우고 있어요`가 계속 | Aurora가 깨어나는 중. 1분 안에 풀리지 않으면 클러스터 상태(사용 가능인지)와 2-1의 Data API 활성화를 확인 |
+| `HttpEndpointNotEnabledException` | 2-1의 **RDS Data API** 활성화를 켜지 않음. 클러스터 → 수정에서 켤 수 있음 |
 | 분석이 `failed`, 로그에 `bedrock error` 403 | 0-2 모델 신청 상태. 오류에 나온 동작 이름이 `bedrock-mantle:CreateInference`와 다르면 그 이름을 Claude에게 알려 주세요 |
 | 브라우저에서 CORS 오류 | 6-2를 리소스 세 개 모두에 했는지, 6-4 **다시 배포**했는지 (API Gateway는 고친 뒤 배포해야 반영됨) |
 | 사진 올리기 실패 | 1-4 S3 CORS |
@@ -464,4 +503,4 @@ aws cloudwatch describe-alarms --alarm-name-prefix ${PREFIX}easydoc --query 'Met
 
 손으로 만든 것과 `infra/template.yaml`은 같은 구성입니다. 4주차에 콘솔로 만든 것을 지우고 `sam deploy` 한 줄로 다시 만들어 보면, 손으로 만든 것과 코드로 만든 것의 차이(시간, 실수, 재현성)를 직접 비교할 수 있습니다.
 
-지울 때는 기대는 관계의 거꾸로 합니다: 알람·SNS → API Gateway → Lambda 트리거와 함수 → IAM 역할 → SQS(본 대기열 → DLQ) → DynamoDB → S3(비운 뒤).
+지울 때는 기대는 관계의 거꾸로 합니다: 알람·SNS → API Gateway → Lambda 트리거와 함수 → IAM 역할 → SQS(본 대기열 → DLQ) → Aurora 클러스터 → S3(비운 뒤).

@@ -105,9 +105,6 @@ function openDb(): Promise<IDBDatabase | null> {
   return dbPromise;
 }
 
-export async function isPersistent(): Promise<boolean> {
-  return (await openDb()) !== null;
-}
 
 function run<T>(
   mode: IDBTransactionMode,

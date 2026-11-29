@@ -7,9 +7,9 @@
 ```
 브라우저 ─▶ API Gateway (REST, 경로별 요청 수 제한)
              ├ POST /uploads        ─▶ λ uploads        ─▶ S3 업로드 주소 (5분)
-             ├ POST /analyses       ─▶ λ startAnalysis  ─▶ DynamoDB(작업, 하루 횟수) + SQS
-             └ GET  /analyses/{id}  ─▶ λ getAnalysis    ─▶ DynamoDB
-                                        SQS ─▶ λ worker ─▶ S3(읽고 삭제) + Bedrock(Claude) ─▶ DynamoDB
+             ├ POST /analyses       ─▶ λ startAnalysis  ─▶ Aurora(작업, 하루 횟수) + SQS
+             └ GET  /analyses/{id}  ─▶ λ getAnalysis    ─▶ Aurora
+                                        SQS ─▶ λ worker ─▶ S3(읽고 삭제) + Bedrock(Claude) ─▶ Aurora
 ```
 
 | 만들어지는 것 | 하는 일 |
@@ -17,7 +17,7 @@
 | API Gateway (REST) | 서버 주소. 경로마다 요청 수 제한, 오류에도 쉬운 말 메시지 |
 | Lambda 4개 | 역할별로 나눠 각자 필요한 권한만 가짐 |
 | SQS 대기열 + 실패 보관함 | 분석 작업을 줄 세워 동시 처리 수를 묶음(기본 3). 실패해도 다시 시도하지 않음(중복 과금 방지) |
-| DynamoDB 테이블 | 분석 작업 기록(1시간 뒤 자동 삭제), 하루 분석 횟수 |
+| Aurora PostgreSQL Serverless v2 (+ Secrets Manager 비밀번호) | 분석 작업 기록(1시간), 하루 분석 횟수. 쓰지 않으면 0 ACU로 일시정지, Lambda는 Data API로 연결 |
 | S3 버킷 | 사진 임시 보관. 분석 직후 지우고, 남은 것도 하루 뒤 자동 삭제. 암호화 안 된 연결은 거절 |
 | 알림 (이메일을 넣었을 때) | 월 예산 80% 초과, 서버 오류 급증, 호출 급증, 작업자 오류, 처리 못 한 작업 |
 | 로그 보관 규칙 | 2주만 보관. 문서 내용은 기록하지 않음 |
@@ -54,7 +54,13 @@ sam build
 sam deploy --parameter-overrides AlertEmail=받을이메일@example.com
 ```
 
-끝나면 `Outputs`의 `ApiUrl` 값(`https://….execute-api.ap-northeast-2.amazonaws.com/prod`)이 서버 주소입니다.
+배포가 끝나면 표를 한 번 만듭니다(`Outputs`의 `DbClusterArn`, `DbSecretArn` 값 사용).
+
+```bash
+cd ~/Easy_document/backend && npm ci && DB_CLUSTER_ARN=여기에_DbClusterArn DB_SECRET_ARN=여기에_DbSecretArn DB_NAME=easydoc npm run db:migrate
+```
+
+`Outputs`의 `ApiUrl` 값(`https://….execute-api.ap-northeast-2.amazonaws.com/prod`)이 서버 주소입니다.
 이 주소를 `frontend/.env.production`의 `VITE_API_URL`에 넣으면 화면이 실제 서버에 연결됩니다.
 공개돼도 되는 값입니다.
 

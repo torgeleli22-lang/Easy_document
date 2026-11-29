@@ -56,7 +56,8 @@ npm test
 - 두 경우 모두 AI가 인용한 문장이 원문에 실제로 있는지 확인하고, 없으면 그 항목을 뺍니다.
 - 결과에는 보관함 검색용 핵심어와 원문 전체 글이 함께 담깁니다.
 - 분석은 비동기입니다. `POST /analyses`로 접수하면 작업 id를 돌려주고, 작업자 Lambda가 대기열(SQS)에서 꺼내
-  분석해 DynamoDB에 결과를 적습니다. 화면은 `GET /analyses/{id}`로 2초마다 확인합니다. 작업 기록은 1시간 뒤 자동 삭제됩니다.
+  분석해 Aurora PostgreSQL(Data API)에 결과를 적습니다. 화면은 `GET /analyses/{id}`로 2초마다 확인합니다. 작업 기록은 1시간만 보이고 이후 지워집니다.
+- DB는 Aurora PostgreSQL Serverless v2 하나입니다. 쓰지 않으면 잠들었다가 첫 요청에 깨어나므로(약 15초), 서버는 기다렸다 다시 시도하고 화면은 "서버를 깨우고 있어요"를 보여 줍니다. 표는 `backend/db/schema.sql`, 만들기는 `npm run db:migrate`.
 
 | 경로 | Lambda | 하는 일 |
 | --- | --- | --- |
