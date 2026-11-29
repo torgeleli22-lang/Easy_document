@@ -13,11 +13,11 @@
 | 서비스 | 맡은 일 | 고른 이유 | 검토한 대안과 고르지 않은 이유 |
 | --- | --- | --- | --- |
 | API Gateway (REST) | 서버의 정문 | 경로별 요청 수 제한, WAF 연결(4주차), 나중에 Cognito 로그인 검사 | HTTP API: 더 싸지만 WAF를 바로 붙일 수 없음. Lambda 함수 URL: 요청 수 제한이 없음 |
-| Lambda 4개 | 실제 일 | 요청이 없으면 비용 0, 역할별로 권한을 따로 줄 수 있음 | EC2·컨테이너: 늘 켜져 있어 비용이 들고 관리할 것이 많음 |
+| Lambda 4개 (API 경로마다 하나 + 분석 작업자) | 실제 일 | 요청이 없으면 비용 0. 함수마다 로그·오류 알람·제한 시간·메모리가 따로라 어디서 고장 났는지 바로 보이고, 하나를 고쳐도 나머지는 그대로 | 함수 하나에 모두: 로그가 섞이고 짧은 요청도 분석용 5분·1GB 설정을 같이 씀. 기능마다 더 잘게: 서로 같은 코드를 나눠 쓰는 함수가 늘어 관리할 것만 많아짐. EC2·컨테이너: 늘 켜져 있어 비용이 듦 |
 | Lambda 비동기 호출 | 접수와 분석을 떼어 놓기 | API Gateway는 응답을 약 30초만 기다리는데 분석은 1~2분. 접수 Lambda가 작업자를 "맡기고 바로 돌아오는" 방식으로 부름. 재시도 0회로 중복 과금 방지 | SQS 대기열: 동시 처리 수 상한과 실패 보관함이 있지만 이 계정에서는 만들 권한이 없음 |
 | DynamoDB | 분석 작업 기록·하루 분석 횟수, (3주차) 사용자 문서·할 일·핵심어 | 쓴 만큼만 과금(거의 0원), VPC·비밀번호 없이 IAM으로 Lambda와 바로 연결, 깨어나는 지연 없음, TTL로 자동 삭제. 달력 조회는 할 일 키를 기한 순으로 설계해 한 번에 가져옴 | Aurora PostgreSQL: SQL 조회는 자유롭지만 VPC·Secrets Manager 설정, 일시정지 후 깨어나는 지연(약 15초), 자동 삭제 직접 구현이 필요. RDS 상시 인스턴스: 월 $15~25 상시 비용 |
 | S3 | 사진 임시 보관 | 브라우저가 서버를 거치지 않고 직접 올림. API Gateway 요청 한도(10MB)로는 사진 여러 장을 못 받음 | 사진을 API로 직접 보내기: 크기 한도에 걸리고 Lambda 비용이 늘어남 |
-| Bedrock | Claude 호출 | API 키 없이 IAM 권한으로 호출 → 유출될 비밀키가 없음. **Lambda 실행 역할에만 권한을 줘서 Lambda 코드로만 접근 가능** | Anthropic API 직접 호출: 키 보관·교체 부담 |
+| Bedrock (`bedrock-runtime` Converse, 버지니아 `us-east-1`) | Claude Sonnet 5.5 호출 | API 키 없이 IAM 권한으로 호출 → 유출될 비밀키가 없음. **Lambda 실행 역할에만 권한을 줘서 Lambda 코드로만 접근 가능** | Anthropic API 직접 호출: 키 보관·교체 부담 |
 | CloudWatch + SNS + Budgets | 감시와 알림 | 오류·호출 급증·처리 못 한 작업·예산을 이메일로 | — |
 
 ---
@@ -30,10 +30,10 @@
 
 ### 0-2. Bedrock 모델 사용 신청
 1. 서비스 검색 → **Amazon Bedrock** → 왼쪽 **Model access** (또는 "모델 액세스")
-2. Anthropic **Claude Opus 5**, **Claude Opus 4.8** 사용 요청 → 사용 목적 입력 → 제출
+2. 오른쪽 위 리전을 **미국 동부(버지니아 북부) us-east-1**로 바꾼 뒤, Anthropic **Claude Sonnet 5.5** 사용 요청 → 사용 목적 입력 → 제출 (학교 계정은 이미 열려 있을 수 있음)
 3. 화면이 다르거나 이미 "사용 가능"으로 나오면 넘어갑니다.
 
-✅ 확인: 두 모델의 상태가 "액세스 권한 부여됨"(Access granted)
+✅ 확인: 모델 상태가 "액세스 권한 부여됨"(Access granted)
 
 ### 0-3. CloudShell 열기와 코드 받기
 콘솔 위쪽 `>_` 아이콘이 **CloudShell**입니다. 로그인한 권한으로 명령을 실행하는 창이라 비밀키가 필요 없습니다.
@@ -174,13 +174,27 @@ cd ~/Easy_document/backend && npm ci && npm run package && ls dist/*.zip
 
 ## 4단계. Lambda 4개
 
+**왜 4개인가.** 하는 일과 필요한 설정이 다른 것끼리 나눴습니다. 함수 하나에 다 넣으면 로그가 섞여 어디서 고장 났는지 찾기 어렵고, 1초면 끝나는 요청도 분석용 설정(5분·1GB)을 같이 쓰게 됩니다.
+
+| 함수 | 하는 일 | 불리는 곳 | 고장 나면 |
+| --- | --- | --- | --- |
+| uploads | 사진 업로드 주소 발급 | `POST /uploads` | 사진을 못 올림 (글 붙여넣기는 됨) |
+| start-analysis | 하루 횟수 확인, 작업 접수, 작업자 호출 | `POST /analyses` | 점검 접수가 안 됨 |
+| get-analysis | 작업 결과 조회 | `GET /analyses/{id}` | 결과를 못 받음 |
+| analysis-worker | 사진 읽기, Bedrock 분석, 결과 저장 | start-analysis가 비동기로 | 결과가 `failed`로 나옴 |
+
+공통 코드(입력 검사, 작업 기록, 오류 메시지)는 `backend/src/core/`에 한 벌만 두고 네 함수가 나눠 씁니다. 3주차에 보관함·할 일 API가 생기면 그때 함수를 더합니다.
+
 네 함수 모두 공통으로 이렇게 만듭니다. **Lambda** → **함수 생성** → **새로 작성**
 
 | 항목 | 값 |
 | --- | --- |
 | 런타임 | **Node.js 22.x** |
 | 아키텍처 | **arm64** (같은 성능에 더 쌈) |
-| 실행 역할 | **기본 Lambda 권한을 가진 새 역할 생성** (로그 쓰기 권한만 들어 있음. 나머지는 아래에서 함수마다 추가) |
+| 실행 역할 | **학교 계정**: **기존 역할 사용** → `SafeRole-{사용자 이름}` (예: `SafeRole-sgu-202688`). 개인 계정: **기본 Lambda 권한을 가진 새 역할 생성** |
+
+> **학교 계정은 역할을 고칠 수 없습니다** (`iam:PutRolePolicy` 거절). 대신 미리 만들어진 SafeRole을 네 함수가 같이 씁니다. 점검용 함수로 시험해 보니 S3 올리기·읽기·지우기, DynamoDB 쓰기·읽기·고치기, 작업자 Lambda 호출이 모두 허용되어 있었습니다. 그래서 아래 4-1의 **6번(권한 추가)은 건너뜁니다**.
+> 대가: 함수마다 꼭 필요한 권한만 주는 "최소 권한"은 이 계정에서는 못 합니다. 개인 계정이나 4주차 SAM 배포(`infra/template.yaml`)에서는 함수마다 따로 권한을 줍니다.
 
 함수별 값:
 
@@ -206,7 +220,7 @@ cd ~/Easy_document/backend && npm ci && npm run package && ls dist/*.zip
 3. **핸들러 바꾸기**: **코드** 탭 아래 **런타임 설정** → 편집 → 핸들러를 표의 값으로 (기본값 `index.handler`가 아님에 주의)
 4. **메모리·제한 시간**: **구성** 탭 → **일반 구성** → 편집
 5. **환경 변수**: **구성** 탭 → **환경 변수** → 편집 (아래 4-2 표)
-6. **권한 추가**: **구성** 탭 → **권한** → 역할 이름 클릭(IAM으로 이동) → **권한 추가** → **인라인 정책 생성** → **JSON** → 아래 명령 출력 붙여넣기 → 정책 이름 `{접두사}easydoc-access`
+6. **권한 추가** (학교 계정은 건너뜀): **구성** 탭 → **권한** → 역할 이름 클릭(IAM으로 이동) → **권한 추가** → **인라인 정책 생성** → **JSON** → 아래 명령 출력 붙여넣기 → 정책 이름 `{접두사}easydoc-access`
 
    ```bash
    cd ~/Easy_document && bash infra/console/fill.sh infra/console/uploads-policy.json
@@ -225,8 +239,11 @@ cd ~/Easy_document/backend && npm ci && npm run package && ls dist/*.zip
 | uploads, worker | `UPLOAD_BUCKET` | `{접두사}easydoc-uploads` |
 | start-analysis | `WORKER_FUNCTION_NAME` | `{접두사}easydoc-analysis-worker` (분석 작업자 함수 이름) |
 | start-analysis | `DAILY_ANALYSIS_LIMIT` | `100` |
-| worker | `MODEL_ID` | `anthropic.claude-opus-5` |
-| worker | `FALLBACK_MODEL_ID` | `anthropic.claude-opus-4-8` |
+| worker | `BEDROCK_REGION` | `us-east-1` (비워도 이 값) |
+| worker | `MODEL_ID` | `us.anthropic.claude-sonnet-5-5` (비워도 이 값) |
+| worker | `FALLBACK_MODEL_ID` | 비워 둠 (거절 시 다른 모델로 다시 시도하지 않음) |
+
+`us.`는 **추론 프로필** 접두사로, 미국 리전들 중 여유 있는 곳에서 처리한다는 뜻입니다. 그래서 `BEDROCK_REGION`도 미국 리전(`us-east-1`)이어야 합니다. Lambda는 서울에 두고 Bedrock만 버지니아로 부르는 구성이라, 문서 내용이 분석하는 동안 미국 리전을 거칩니다(저장은 하지 않음).
 
 ### 4-3. 작업자 비동기 호출 설정
 접수 Lambda(`start-analysis`)는 작업자를 **비동기로** 부릅니다. "맡겼다"는 답만 받고 바로 돌아오므로 분석이 1~2분 걸려도 접수는 즉시 끝납니다.
@@ -271,7 +288,7 @@ aws lambda get-account-settings --query 'AccountLimit.[ConcurrentExecutions,Unre
    {"headers":{"origin":"https://torgeleli22-lang.github.io"},"body":"{\"kind\":\"text\",\"text\":\"신청서 제출 마감은 2026년 12월 10일입니다. 기한을 넘기면 접수되지 않습니다.\"}"}
    ```
 4. 30초~1분 뒤, 1번 이벤트의 `id`를 3번에서 받은 값으로 바꿔 `{접두사}easydoc-get-analysis`를 다시 실행 → `"status":"done"`과 분석 결과
-   - `"status":"failed"`면 메시지를 보고, `{접두사}easydoc-analysis-worker`의 CloudWatch 로그에서 `bedrock error`를 찾으세요. Bedrock 권한·모델 신청 문제일 가능성이 큽니다.
+   - `"status":"failed"`면 메시지를 보고, `{접두사}easydoc-analysis-worker`의 CloudWatch 로그에서 `bedrock error`를 찾으세요. `name`이 `AccessDeniedException`이면 권한·모델 신청 문제, `ValidationException`이면 `MODEL_ID`가 틀린 것입니다.
 
 이 4번까지 통과하면 **AI 분석이 실제로 동작하는 것**입니다.
 
@@ -426,8 +443,10 @@ aws cloudwatch describe-alarms --alarm-name-prefix ${PREFIX}easydoc --query 'Met
 | --- | --- |
 | 무엇을 만들든 `explicit deny in an identity-based policy` | 이름 규칙(0-4). 접두사를 붙였는지, `echo $PREFIX`가 비어 있지 않은지 |
 | Lambda 테스트에서 500 `서버에 문제가 생겼어요` | 그 함수의 CloudWatch 로그. `환경 변수 …이(가) 없습니다`면 4-2 확인 |
-| `AccessDeniedException` | 오류 메시지의 동작 이름(`dynamodb:PutItem` 등)이 그 함수의 인라인 정책에 있는지, 계정 번호가 맞는지 |
-| 분석이 `failed`, 로그에 `bedrock error` 403 | 0-2 모델 신청 상태. 오류에 나온 동작 이름이 `bedrock-mantle:CreateInference`와 다르면 그 이름을 Claude에게 알려 주세요 |
+| `AccessDeniedException` | 오류 메시지의 동작 이름(`dynamodb:PutItem` 등)이 그 함수의 인라인 정책에 있는지, 계정 번호가 맞는지. 학교 계정은 SafeRole에 그 권한이 없는 것이니 관리자에게 요청 |
+| CLI에서 `aws lambda invoke`가 `explicit deny` | 학교 계정은 사용자가 Lambda를 직접 실행할 수 없음. 콘솔 **테스트** 탭으로 실행 |
+| 분석이 `failed`, 로그에 `bedrock error` `AccessDeniedException` | 0-2 모델 신청 상태, 실행 역할에 `bedrock:InvokeModel`이 있는지 |
+| 분석이 `failed`, 로그에 `bedrock error` `ValidationException` | `MODEL_ID` (4-2의 모델 ID 찾기) |
 | 브라우저에서 CORS 오류 | 5-2를 리소스 세 개 모두에 했는지, 5-4 **다시 배포**했는지 (API Gateway는 고친 뒤 배포해야 반영됨) |
 | 사진 올리기 실패 | 1-4 S3 CORS |
 | `오늘 점검할 수 있는 횟수를 모두 썼어요` | 하루 상한(100). 한국 시간 자정에 초기화 |

@@ -19,8 +19,11 @@
     {
       "Sid": "CallClaudeOnBedrock",
       "Effect": "Allow",
-      "Action": "bedrock-mantle:CreateInference",
-      "Resource": "*"
+      "Action": "bedrock:InvokeModel",
+      "Resource": [
+        "arn:aws:bedrock:*::foundation-model/anthropic.*",
+        "arn:aws:bedrock:*:ACCOUNT_ID:inference-profile/*"
+      ]
     }
   ]
 }

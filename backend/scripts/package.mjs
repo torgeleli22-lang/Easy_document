@@ -10,7 +10,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync } from 'node:fs';
 import { build } from 'esbuild';
 
-const FUNCTIONS = ['uploads', 'startAnalysis', 'getAnalysis', 'worker'];
+// permcheck는 배포용이 아니라 학교 계정 등에서 실행 역할의 권한을 점검할 때만 씁니다(콘솔 안내서 4단계).
+const FUNCTIONS = ['uploads', 'startAnalysis', 'getAnalysis', 'worker', 'permcheck'];
 
 rmSync('dist', { recursive: true, force: true });
 mkdirSync('dist');
