@@ -1,4 +1,4 @@
-import { AnthropicBedrockMantle } from '@anthropic-ai/bedrock-sdk';
+import { AnthropicBedrock, AnthropicBedrockMantle } from '@anthropic-ai/bedrock-sdk';
 import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, GetCommand, PutCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
@@ -11,6 +11,7 @@ import { InvokeCommand, LambdaClient } from '@aws-sdk/client-lambda';
  * 항목별로 "OK" 또는 거절 사유를 돌려줍니다. 콘솔 안내서 4단계에서 쓰고, 확인이 끝나면 함수를 지웁니다.
  *
  * 환경 변수: UPLOAD_BUCKET, TABLE_NAME, WORKER_FUNCTION_NAME, MODEL_ID (작업자와 같은 값)
+ *   LEGACY_MODEL_IDS (선택): 기존 방식(bedrock:InvokeModel)으로 시험할 모델 ID들, 쉼표로 구분
  */
 type Result = Record<string, string>;
 
@@ -20,7 +21,7 @@ async function check(results: Result, name: string, action: () => Promise<unknow
     results[name] = 'OK';
   } catch (error) {
     const err = error as { name?: string; message?: string };
-    results[name] = `거절 또는 오류 — ${err.name ?? 'Error'}: ${(err.message ?? String(error)).slice(0, 300)}`;
+    results[name] = `거절 또는 오류 — ${err.name ?? 'Error'}: ${(err.message ?? String(error)).slice(0, 500)}`;
   }
 }
 
@@ -74,6 +75,20 @@ export async function handler(): Promise<Result> {
       messages: [{ role: 'user', content: '"OK"라고만 답해 주세요.' }],
     }),
   );
+
+  // Bedrock 기존 방식(bedrock-runtime InvokeModel). Mantle 권한이 없는 역할도 이쪽은 허용될 수 있어 함께 봅니다.
+  const legacyModels = (
+    process.env.LEGACY_MODEL_IDS ?? 'global.anthropic.claude-opus-5,apac.anthropic.claude-opus-5,global.anthropic.claude-sonnet-5'
+  )
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean);
+  const legacy = new AnthropicBedrock({ awsRegion: process.env.BEDROCK_REGION || process.env.AWS_REGION });
+  for (const id of legacyModels) {
+    await check(results, `Bedrock 기존 방식 InvokeModel (${id})`, () =>
+      legacy.messages.create({ model: id, max_tokens: 64, messages: [{ role: 'user', content: '"OK"라고만 답해 주세요.' }] }),
+    );
+  }
 
   console.log(JSON.stringify(results));
   return results;
