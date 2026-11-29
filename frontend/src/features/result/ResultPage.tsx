@@ -16,6 +16,7 @@ import { buildShareText } from './shareText';
 import { downloadResultDocx } from './exportDocx';
 import { SavePanel } from './SavePanel';
 import { downloadIcs } from '@/lib/ics';
+import { isMockMode } from '@/lib/client';
 import './result.css';
 
 /** 결과서 머리글에 찍는 점검 일시 */
@@ -159,7 +160,10 @@ export function ResultPage() {
       <header className="report-head">
         <div className="report-head__main">
           <div className="report__heading">
-            <span className="eyebrow">점검 결과서</span>
+            <span className="eyebrow">
+              점검 결과서
+              {isMockMode && <span className="tag tag--warning report__sample">예시 결과</span>}
+            </span>
             <h1 className="report__doc-type title">{result.doc_type}</h1>
             {result.keywords.length > 0 && (
               <ul className="keyword-list" aria-label="핵심어">

@@ -715,3 +715,8 @@
   flex-wrap: wrap;
   gap: var(--space-3);
 }
+
+.report__sample {
+  margin-left: var(--space-2);
+  letter-spacing: 0;
+}

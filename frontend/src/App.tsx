@@ -1,4 +1,5 @@
-import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { useEffect } from 'react';
+import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AnalysisProvider } from '@/state/AnalysisContext';
 import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
@@ -14,10 +15,20 @@ import { ArchiveDetailPage } from '@/features/archive/ArchiveDetailPage';
  * HashRouter를 쓰면 별도 설정 없이 동작합니다. 분석 상태는 메모리에만 있고,
  * 보관함·일정은 이 기기 안(IndexedDB)에만 있어서 주소를 공유해도 남에게는 보이지 않습니다.
  */
+/** 화면을 옮기면 맨 위부터 보이게 합니다. 휴대폰에서 결과가 중간부터 보이던 문제를 막습니다 */
+function ScrollToTop() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
+  return null;
+}
+
 export function App() {
   return (
     <AnalysisProvider>
       <HashRouter>
+        <ScrollToTop />
         <div className="app">
           <SiteHeader />
           <main className="app__main">
