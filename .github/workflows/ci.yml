@@ -55,6 +55,15 @@ jobs:
       - name: 테스트
         working-directory: backend
         run: npm test
+      # 콘솔에 올릴 Lambda zip 4개. Actions 실행 화면의 Artifacts에서 내려받을 수 있습니다.
+      - name: Lambda zip 만들기
+        working-directory: backend
+        run: npm run package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lambda-zips
+          path: backend/dist/*.zip
+          retention-days: 30
 
   infra:
     name: 인프라 (SAM 검사·빌드)

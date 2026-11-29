@@ -1,0 +1,17 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "WriteJobAndDailyCounter",
+      "Effect": "Allow",
+      "Action": ["dynamodb:PutItem", "dynamodb:UpdateItem"],
+      "Resource": "arn:aws:dynamodb:ap-northeast-2:ACCOUNT_ID:table/easydoc-app"
+    },
+    {
+      "Sid": "EnqueueAnalysis",
+      "Effect": "Allow",
+      "Action": "sqs:SendMessage",
+      "Resource": "arn:aws:sqs:ap-northeast-2:ACCOUNT_ID:easydoc-analysis"
+    }
+  ]
+}

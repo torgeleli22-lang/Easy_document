@@ -1,5 +1,7 @@
 # 서버 올리기 (AWS)
 
+> 콘솔에서 하나씩 직접 만들려면 [`docs/aws-console-guide.md`](../docs/aws-console-guide.md)를 보세요. 이 문서는 SAM으로 한 번에 만드는 방법입니다.
+
 `template.yaml` 하나로 서버에 필요한 것을 모두 만듭니다.
 
 ```
