@@ -1,17 +1,16 @@
-import type { SQSEvent } from 'aws-lambda';
 import { analyzeDocument, type AnalyzeRequest, type ModelConfig } from '../core/analyze';
 import { AnalysisError } from '../core/errors';
 import { claimJob, finishJob } from '../core/jobs';
-import type { QueuedRequest } from '../core/requests';
+import type { JobRequest } from '../core/requests';
 import { takeImages } from '../core/uploads';
 import { env } from '../http';
 
 /**
- * 분석 작업자 — 대기열(SQS)에서 작업을 하나씩 꺼내 Bedrock(Claude)으로 분석합니다.
+ * 분석 작업자 — 접수 Lambda가 비동기로 부르면 작업 하나를 Bedrock(Claude)으로 분석합니다.
  *
- * - 동시에 처리하는 개수는 대기열 설정(MaximumConcurrency)으로 묶여 있어 비용 상한이 생깁니다.
- * - 실패해도 다시 시도하지 않습니다. 같은 문서를 두 번 분석해 두 번 과금되는 일을 막고,
- *   실패 사유는 작업 기록에 적어 화면에 보여줍니다.
+ * - 실패해도 다시 시도하지 않습니다(비동기 호출 설정에서 재시도 0회). 같은 문서를 두 번 분석해
+ *   두 번 과금되는 일을 막고, 실패 사유는 작업 기록에 적어 화면에 보여줍니다.
+ * - 혹시 같은 호출이 두 번 와도 "대기 → 진행" 조건부 전환 때문에 분석은 한 번만 합니다.
  */
 const modelConfig: ModelConfig = {
   model: process.env.MODEL_ID ?? 'anthropic.claude-opus-5',
@@ -19,7 +18,7 @@ const modelConfig: ModelConfig = {
   region: process.env.BEDROCK_REGION || process.env.AWS_REGION,
 };
 
-async function toAnalyzeRequest(request: QueuedRequest): Promise<AnalyzeRequest> {
+async function toAnalyzeRequest(request: JobRequest): Promise<AnalyzeRequest> {
   const hint = request.docTypeHint ? { docTypeHint: request.docTypeHint } : {};
   if (request.kind === 'text') return { kind: 'text', text: request.text, ...hint };
   // 사진은 읽은 직후 S3에서 지웁니다(성공·실패 모두).
@@ -27,31 +26,31 @@ async function toAnalyzeRequest(request: QueuedRequest): Promise<AnalyzeRequest>
   return { kind: 'images', images, ...hint };
 }
 
-export async function handler(event: SQSEvent): Promise<void> {
+export async function handler(event: { jobId: string; request: JobRequest }): Promise<void> {
   const table = env('TABLE_NAME');
+  const { jobId, request } = event;
 
-  for (const record of event.Records) {
-    const { jobId, request } = JSON.parse(record.body) as { jobId: string; request: QueuedRequest };
+  if (!(await claimJob(table, jobId, Date.now()))) {
+    console.warn('job already claimed, skipping', { jobId });
+    return;
+  }
 
-    if (!(await claimJob(table, jobId, Date.now()))) {
-      console.warn('job already claimed, skipping', { jobId });
-      continue;
+  const startedAt = Date.now();
+  try {
+    const result = await analyzeDocument(await toAnalyzeRequest(request), modelConfig);
+    await finishJob(table, jobId, Date.now(), { result });
+    console.info('job done', { jobId, kind: request.kind, ms: Date.now() - startedAt });
+  } catch (error) {
+    const failure =
+      error instanceof AnalysisError
+        ? { code: error.code, message: error.message }
+        : { code: 'upstream' as const, message: '점검 중 문제가 생겼어요. 잠시 뒤에 다시 시도해 주세요.' };
+    if (!(error instanceof AnalysisError)) {
+      console.error('job crashed', {
+        jobId,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
-
-    const startedAt = Date.now();
-    try {
-      const result = await analyzeDocument(await toAnalyzeRequest(request), modelConfig);
-      await finishJob(table, jobId, Date.now(), { result });
-      console.info('job done', { jobId, kind: request.kind, ms: Date.now() - startedAt });
-    } catch (error) {
-      const failure =
-        error instanceof AnalysisError
-          ? { code: error.code, message: error.message }
-          : { code: 'upstream' as const, message: '점검 중 문제가 생겼어요. 잠시 뒤에 다시 시도해 주세요.' };
-      if (!(error instanceof AnalysisError)) {
-        console.error('job crashed', { jobId, error: error instanceof Error ? error.message : String(error) });
-      }
-      await finishJob(table, jobId, Date.now(), { error: failure });
-    }
+    await finishJob(table, jobId, Date.now(), { error: failure });
   }
 }

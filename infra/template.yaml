@@ -1,8 +1,8 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  쉬운말 서버 1단계. API Gateway(REST) 뒤에 역할별 Lambda를 두고, 분석은 대기열(SQS)로
-  비동기 처리합니다. 작업 기록은 DynamoDB에 1시간만 두고, 사진은 S3에 잠깐 두었다가 지웁니다.
+  쉬운말 서버 1단계. API Gateway(REST) 뒤에 역할별 Lambda를 두고, 분석은 작업자 Lambda를
+  비동기로 불러 처리합니다. 작업 기록은 DynamoDB에 1시간만 두고, 사진은 S3에 잠깐 두었다가 지웁니다.
 
 Parameters:
   AllowedOrigins:
@@ -30,15 +30,15 @@ Parameters:
     Default: 100
     MinValue: 0
     Description: 하루(한국 시간)에 받을 수 있는 분석 수. 넘으면 거절합니다 (0이면 제한 없음)
-  WorkerMaxConcurrency:
+  WorkerReservedConcurrency:
     Type: Number
-    Default: 3
-    MinValue: 2
-    MaxValue: 20
-    Description: 동시에 돌릴 분석 작업 수의 상한 (SQS 설정이라 2 이상)
+    Default: 0
+    MinValue: 0
+    Description: 작업자 동시 실행 상한(예약 동시성). 0이면 설정하지 않음. 계정 동시 실행 한도가 10인 새 계정에서는 0으로 두세요
 
 Conditions:
   HasAlertEmail: !Not [!Equals [!Ref AlertEmail, '']]
+  HasWorkerConcurrency: !Not [!Equals [!Ref WorkerReservedConcurrency, 0]]
 
 Globals:
   Function:
@@ -128,27 +128,6 @@ Resources:
         PointInTimeRecoveryEnabled: true
       SSESpecification:
         SSEEnabled: true
-
-  # ── 분석 대기열 ─────────────────────────────────────────
-
-  # 실패한 작업은 다시 시도하지 않고 여기로 옮깁니다 (중복 과금 방지, 원인 확인용).
-  AnalysisDeadLetterQueue:
-    Type: AWS::SQS::Queue
-    Properties:
-      MessageRetentionPeriod: 345600 # 4일
-      SqsManagedSseEnabled: true
-
-  AnalysisQueue:
-    Type: AWS::SQS::Queue
-    Properties:
-      # 작업자 제한 시간(300초)보다 길어야 처리 중인 작업이 다시 나오지 않습니다.
-      VisibilityTimeout: 360
-      # 1시간 넘게 기다린 작업은 화면이 이미 포기했으므로 버립니다.
-      MessageRetentionPeriod: 3600
-      SqsManagedSseEnabled: true
-      RedrivePolicy:
-        deadLetterTargetArn: !GetAtt AnalysisDeadLetterQueue.Arn
-        maxReceiveCount: 1
 
   # ── API Gateway ────────────────────────────────────────
 
@@ -245,7 +224,7 @@ Resources:
       Handler: startAnalysis.handler
       Environment:
         Variables:
-          QUEUE_URL: !Ref AnalysisQueue
+          WORKER_FUNCTION_NAME: !Ref AnalysisWorkerFunction
           DAILY_ANALYSIS_LIMIT: !Ref DailyAnalysisLimit
       Policies:
         - Statement:
@@ -253,8 +232,8 @@ Resources:
               Action: [dynamodb:PutItem, dynamodb:UpdateItem]
               Resource: !GetAtt AppTable.Arn
             - Effect: Allow
-              Action: sqs:SendMessage
-              Resource: !GetAtt AnalysisQueue.Arn
+              Action: lambda:InvokeFunction
+              Resource: !GetAtt AnalysisWorkerFunction.Arn
       Events:
         Post:
           Type: Api
@@ -332,15 +311,12 @@ Resources:
             - Effect: Allow
               Action: bedrock-mantle:CreateInference
               Resource: '*'
-      Events:
-        Queue:
-          Type: SQS
-          Properties:
-            Queue: !GetAtt AnalysisQueue.Arn
-            BatchSize: 1
-            # 동시에 도는 작업 수의 상한. 계정 동시 실행 한도를 건드리지 않고 비용 상한을 만듭니다.
-            ScalingConfig:
-              MaximumConcurrency: !Ref WorkerMaxConcurrency
+      # 비동기 호출이 실패해도 다시 시도하지 않습니다(같은 문서를 두 번 분석해 두 번 과금되는 것 방지).
+      # 1시간 넘게 기다린 호출은 화면이 이미 포기했으므로 버립니다.
+      EventInvokeConfig:
+        MaximumRetryAttempts: 0
+        MaximumEventAgeInSeconds: 3600
+      ReservedConcurrentExecutions: !If [HasWorkerConcurrency, !Ref WorkerReservedConcurrency, !Ref AWS::NoValue]
     Metadata:
       BuildMethod: esbuild
       BuildProperties:
@@ -441,25 +417,6 @@ Resources:
         - Name: FunctionName
           Value: !Ref AnalysisWorkerFunction
       Statistic: Sum
-      Period: 300
-      EvaluationPeriods: 1
-      Threshold: 1
-      ComparisonOperator: GreaterThanOrEqualToThreshold
-      TreatMissingData: notBreaching
-      AlarmActions: [!Ref AlertTopic]
-
-  # 처리하지 못한 작업이 생김
-  DeadLetterAlarm:
-    Type: AWS::CloudWatch::Alarm
-    Condition: HasAlertEmail
-    Properties:
-      AlarmDescription: 쉬운말 분석 대기열에 처리하지 못한 작업이 있어요
-      Namespace: AWS/SQS
-      MetricName: ApproximateNumberOfMessagesVisible
-      Dimensions:
-        - Name: QueueName
-          Value: !GetAtt AnalysisDeadLetterQueue.QueueName
-      Statistic: Maximum
       Period: 300
       EvaluationPeriods: 1
       Threshold: 1

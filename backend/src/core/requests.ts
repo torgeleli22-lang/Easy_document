@@ -4,7 +4,7 @@ import { MAX_IMAGES } from './uploads';
 /**
  * 분석 요청 검사.
  *
- * 접수(POST /analyses) 단계에서 형식을 모두 확인하고, 통과한 요청만 대기열에 넣습니다.
+ * 접수(POST /analyses) 단계에서 형식을 모두 확인하고, 통과한 요청만 작업자에게 넘깁니다.
  * 작업자는 이 모양을 믿고 처리합니다. 사진은 이 단계에서 읽지 않고 업로드 id만 확인합니다.
  */
 
@@ -15,7 +15,7 @@ const MAX_HINT_LENGTH = 40;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-export type QueuedRequest = (
+export type JobRequest = (
   | { kind: 'text'; text: string }
   | { kind: 'images'; uploadId: string; count: number }
 ) & { docTypeHint?: string };
@@ -27,7 +27,7 @@ function docTypeHint(value: unknown): string | undefined {
   return hint || undefined;
 }
 
-export function parseAnalyzeRequest(body: Record<string, unknown>): QueuedRequest {
+export function parseAnalyzeRequest(body: Record<string, unknown>): JobRequest {
   const hint = docTypeHint(body.doc_type_hint);
   const extra = hint ? { docTypeHint: hint } : {};
 
