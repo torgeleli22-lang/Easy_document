@@ -208,3 +208,35 @@
   display: flex;
   justify-content: center;
 }
+
+/* ── 보관한 원본 ────────────────────────────────────── */
+
+.archive-original {
+  scroll-margin-top: var(--space-4);
+}
+
+.archive-original:focus {
+  outline: none;
+}
+
+.archive-original__pane {
+  --strip-height: 60vh;
+}
+
+/* 결과 화면의 원본 칸은 넓은 화면에서 창 높이를 다 쓰지만, 여기서는 카드 안에 둡니다 */
+.archive-original__pane .source-pane,
+.archive-original__pane .source-pane--expanded {
+  height: 70vh;
+}
+
+.archive-original__files {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--font-size-sm);
+}
+
+.deadline__source {
+  align-self: flex-start;
+  padding-left: 0;
+}

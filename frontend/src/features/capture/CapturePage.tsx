@@ -90,7 +90,7 @@ export function CapturePage() {
             <ul className="hero__assurances">
               <li>서버에 저장하지 않음</li>
               <li>마감은 일정 달력으로</li>
-              <li>개인정보는 가려서 보관</li>
+              <li>원본과 대조해 확인</li>
             </ul>
           </div>
 

@@ -236,7 +236,18 @@ function DeadlineRow({ item }: { item: ScheduleItem }) {
           {doc.source === 'manual' ? (
             <span>직접 추가</span>
           ) : (
-            <Link to={`/archive/${doc.id}`}>{doc.title}</Link>
+            <Link
+              to={
+                doc.original && task.passageId
+                  ? `/archive/${doc.id}?p=${encodeURIComponent(task.passageId)}`
+                  : `/archive/${doc.id}`
+              }
+            >
+              {doc.title}
+              {doc.original && task.passageId && (
+                <span className="deadline__has-source"> · 원본 보기</span>
+              )}
+            </Link>
           )}
         </p>
         {doc.keywords.length > 0 && (

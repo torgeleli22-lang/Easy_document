@@ -1,25 +1,34 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { AnalysisResult } from '@shared/schemas/result';
-import { documentFromResult, putDocument, type SavedDocument } from '@/lib/archive';
+import {
+  documentFromResult,
+  originalFromInput,
+  putDocument,
+  type SavedDocument,
+} from '@/lib/archive';
+import type { AnalysisInput } from '@/lib/analysisClient';
 
 interface Props {
   result: AnalysisResult;
+  /** 분석에 쓴 원본. 없으면(새로고침 등) 원본 보관을 고를 수 없습니다 */
+  input: AnalysisInput | null;
   onClose: () => void;
 }
 
 /**
  * 보관함에 저장하기.
  *
- * 무엇이 어디에 남는지 저장 전에 분명히 알립니다. 원본 사진은 남기지 않고,
- * 개인 식별 정보는 가린 뒤 이 기기 안에만 저장합니다.
+ * 무엇이 어디에 남는지 저장 전에 분명히 알립니다. 풀이 글의 개인 식별 정보는 가리고,
+ * 원본은 사용자가 고르면(기본: 보관) 그대로 이 기기 안에 함께 둡니다.
  */
-export function SavePanel({ result, onClose }: Props) {
+export function SavePanel({ result, input, onClose }: Props) {
   const [title, setTitle] = useState(result.doc_type);
   const [memo, setMemo] = useState('');
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<SavedDocument | null>(null);
   const [failed, setFailed] = useState(false);
+  const [keepOriginal, setKeepOriginal] = useState(input !== null);
 
   const deadlines = result.tasks.filter((task) => task.deadline).length;
 
@@ -28,7 +37,8 @@ export function SavePanel({ result, onClose }: Props) {
     setSaving(true);
     setFailed(false);
     try {
-      const doc = documentFromResult(result, { title, memo });
+      const original = keepOriginal && input ? await originalFromInput(input) : null;
+      const doc = documentFromResult(result, { title, memo, original });
       await putDocument(doc);
       setSaved(doc);
     } catch {
@@ -69,9 +79,33 @@ export function SavePanel({ result, onClose }: Props) {
       <h2 className="save-panel__title">보관함에 저장</h2>
       <ul className="save-panel__facts">
         <li>이 기기(브라우저) 안에만 저장돼요. 서버로 보내지 않아요.</li>
-        <li>주민등록번호·전화번호·카드 번호는 가려서 저장해요.</li>
-        <li>원본 사진은 남기지 않고, 풀이와 옮겨 적은 글만 남겨요.</li>
+        <li>풀이와 할 일 글에서는 주민등록번호·전화번호·카드 번호를 가려서 저장해요.</li>
+        <li>지울 때까지 보관해요. 원본만 따로 지울 수도 있어요.</li>
       </ul>
+
+      <div className="save-panel__original">
+        <label className="save-panel__check">
+          <input
+            type="checkbox"
+            checked={keepOriginal}
+            disabled={input === null}
+            onChange={(event) => setKeepOriginal(event.target.checked)}
+          />
+          <span>
+            <strong>원본도 함께 보관</strong>
+            <span className="save-panel__check-hint">
+              나중에 기한이 맞는지 원본과 대조할 수 있어요.
+              {input === null && ' (화면을 새로 불러와서 원본이 없어요)'}
+            </span>
+          </span>
+        </label>
+        {keepOriginal && (
+          <p className="save-panel__warning" role="note">
+            원본 사진·글에 적힌 개인정보(주민등록번호, 전화번호, 주소 등)는 가려지지 않고 그대로
+            저장돼요. 여러 사람이 함께 쓰는 컴퓨터라면 보관하지 않는 편이 안전해요.
+          </p>
+        )}
+      </div>
 
       <div>
         <label className="field-label" htmlFor="save-title">

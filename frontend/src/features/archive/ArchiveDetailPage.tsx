@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   deleteDocument,
   getDocument,
@@ -12,6 +12,7 @@ import {
 import { maskText } from '@shared/pii';
 import { formatAgo, formatDate, formatDday, toIso } from '@/lib/date';
 import { downloadIcs } from '@/lib/ics';
+import { OriginalSection } from './OriginalSection';
 import './archive.css';
 
 const LEVEL_LABEL = { high: '꼭 확인', medium: '확인 권장', low: '참고' } as const;
@@ -28,6 +29,19 @@ export function ArchiveDetailPage() {
   const documents = useArchive();
   const [missing, setMissing] = useState(false);
   const [editing, setEditing] = useState(false);
+  // 일정 화면에서 "?p=구간" 으로 들어오면 그 부분을 원본에서 밝게 보여줍니다
+  const [searchParams] = useSearchParams();
+  const [activePassage, setActivePassage] = useState<string | null>(searchParams.get('p'));
+  const originalRef = useRef<HTMLElement>(null);
+
+  const showInOriginal = useCallback((passageId: string) => {
+    setActivePassage(passageId);
+    const section = originalRef.current;
+    if (!section) return;
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    section.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+    section.focus({ preventScroll: true });
+  }, []);
 
   // 처음 열 때 한 번 "봤다"고 표시합니다
   useEffect(() => {
@@ -38,6 +52,16 @@ export function ArchiveDetailPage() {
   }, [id]);
 
   const doc = documents?.find((item) => item.id === id);
+  const hasOriginal = Boolean(doc?.original);
+
+  // 링크로 구간을 지정해 들어왔으면 원본 칸이 그려진 뒤 그 자리로 이동합니다
+  const deepLinked = useRef(false);
+  useEffect(() => {
+    const target = searchParams.get('p');
+    if (deepLinked.current || !target || !hasOriginal) return;
+    deepLinked.current = true;
+    requestAnimationFrame(() => showInOriginal(target));
+  }, [hasOriginal, searchParams, showInOriginal]);
 
   if (missing) {
     return (
@@ -155,6 +179,15 @@ export function ArchiveDetailPage() {
                     {task.deadline ? `${formatDate(task.deadline)}까지` : '날짜 확인 필요'}
                   </p>
                   {task.if_missed && <p className="deadline__meta">{task.if_missed}</p>}
+                  {doc.original && task.passageId && (
+                    <button
+                      type="button"
+                      className="button button--quiet deadline__source"
+                      onClick={() => showInOriginal(task.passageId!)}
+                    >
+                      원본에서 보기
+                    </button>
+                  )}
                 </div>
                 {task.deadline && !task.done && (
                   <span className="tag tag--neutral deadline__dday">
@@ -187,6 +220,13 @@ export function ArchiveDetailPage() {
           </ul>
         </section>
       )}
+
+      <OriginalSection
+        ref={originalRef}
+        doc={doc}
+        activeId={activePassage}
+        onSelect={setActivePassage}
+      />
 
       {doc.passages.length > 0 && (
         <section className="card" aria-labelledby="passages-title">

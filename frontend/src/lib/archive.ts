@@ -3,19 +3,35 @@ import type {
   AnalysisResult,
   Category,
   DeadlineKind,
+  Passage,
   SourceKind,
   WarningLevel,
 } from '@shared/schemas/result';
 import { maskPersonalInfo } from '@shared/pii';
+import type { AnalysisInput } from './analysisClient';
 import { daysUntil } from './date';
+import { resizeImage } from './resizeImage';
 
 /**
  * 보관함 — 사용자가 고른 문서만, 이 기기 안(IndexedDB)에 보관합니다.
  *
- * 서버로는 아무것도 보내지 않습니다. 원본 사진·파일도 저장하지 않고,
- * 점검 결과와 옮겨 적은 글만 남기며, 저장 직전에 주민등록번호·전화번호·카드 번호를
- * 가립니다 (shared/pii.ts). 그래서 브라우저 데이터를 지우면 보관함도 사라집니다.
+ * 서버로는 아무것도 보내지 않습니다. 그래서 브라우저 데이터를 지우면 보관함도 사라집니다.
+ * - 점검 결과(요약·풀이·할 일 등)는 저장 직전에 주민등록번호·전화번호·카드 번호를 가립니다 (shared/pii.ts).
+ * - 원본(사진·파일·붙여넣은 글)은 사용자가 고르면 그대로 함께 보관합니다. AI가 뽑은 기한을 나중에
+ *   원본과 대조할 수 있어야 믿고 쓸 수 있기 때문입니다 (계획서 결정 5). 원본 속 개인정보는 가릴 수 없어서
+ *   저장 전에 알리고, 원본만 따로 지울 수도 있게 합니다. 사용자가 지울 때까지 보관합니다.
  */
+
+/** 보관한 원본 파일 하나. 사진은 AI가 본 것과 같은 크기로 줄여 둡니다 */
+export interface SavedOriginalFile {
+  name: string;
+  type: string;
+  blob: Blob;
+}
+
+export type SavedOriginal =
+  | { kind: 'text'; text: string }
+  | { kind: 'files'; files: SavedOriginalFile[] };
 
 export interface SavedTask {
   id: string;
@@ -27,6 +43,8 @@ export interface SavedTask {
   evidence: string;
   done: boolean;
   doneAt: string | null;
+  /** 이 할 일의 근거가 있는 원문 구간. 원본에서 그 부분을 밝게 보여줄 때 씁니다 */
+  passageId?: string | null;
 }
 
 export interface SavedDocument {
@@ -51,6 +69,13 @@ export interface SavedDocument {
   fullText: string;
   /** 저장할 때 가린 항목 (예: ["전화번호"]) */
   maskedLabels: string[];
+  /** 함께 보관한 원본. 보관하지 않았거나 지웠으면 없음 */
+  original?: SavedOriginal | null;
+  /**
+   * 원본과 풀이를 잇는 구간(id, 위치 포함). 원본을 보관했을 때만 둡니다.
+   * 원본 글과 글자 그대로 맞춰야 하므로 가리지 않습니다. 원본 자체에 같은 내용이 있어 새로 드러나는 것은 없습니다.
+   */
+  sourcePassages?: Passage[];
 }
 
 // ── 저장소 ──────────────────────────────────────────────
@@ -195,9 +220,34 @@ function newId(): string {
 /**
  * 점검 결과를 보관용 모양으로 바꿉니다. 모든 글을 개인정보 가리기에 통과시킵니다.
  */
+/**
+ * 분석에 쓴 입력을 보관용 원본으로 바꿉니다.
+ * 사진은 AI가 본 것과 같은 크기(긴 변 2000px JPEG)로 줄입니다. 글씨는 충분히 읽히고 용량은 크게 줄어듭니다.
+ */
+export async function originalFromInput(input: AnalysisInput): Promise<SavedOriginal> {
+  if (input.kind === 'text') return { kind: 'text', text: input.text };
+  const files = await Promise.all(
+    input.files.map(async (file): Promise<SavedOriginalFile> => {
+      if (!file.type.startsWith('image/')) return { name: file.name, type: file.type, blob: file };
+      try {
+        const blob = await resizeImage(file);
+        return { name: file.name, type: blob.type || 'image/jpeg', blob };
+      } catch {
+        return { name: file.name, type: file.type, blob: file };
+      }
+    }),
+  );
+  return { kind: 'files', files };
+}
+
+/** 원본만 지웁니다. 풀이와 일정은 남습니다 */
+export function removeOriginal(id: string) {
+  return updateDocument(id, (doc) => ({ ...doc, original: null, sourcePassages: undefined }));
+}
+
 export function documentFromResult(
   result: AnalysisResult,
-  options: { title: string; memo: string },
+  options: { title: string; memo: string; original?: SavedOriginal | null },
 ): SavedDocument {
   const masked = new Set<string>();
   const mask = (text: string) => {
@@ -237,9 +287,12 @@ export function documentFromResult(
       evidence: mask(task.evidence),
       done: false,
       doneAt: null,
+      passageId: task.passage_id,
     })),
     fullText: mask(result.full_text || result.passages.map((passage) => passage.text).join('\n\n')),
     maskedLabels: [],
+    original: options.original ?? null,
+    sourcePassages: options.original ? result.passages : undefined,
   };
   doc.maskedLabels = [...masked];
   return doc;
@@ -366,28 +419,83 @@ export function scheduleItems(docs: SavedDocument[]): ScheduleItem[] {
 
 // ── 백업 ────────────────────────────────────────────────
 
-/** 기기를 바꾸거나 브라우저를 지우기 전에 보관함을 파일로 받아둡니다 */
+/** 백업 파일 안의 원본 파일. 파일 내용은 글자(data URL)로 바꿔 담습니다 */
+interface BackupFile {
+  name: string;
+  type: string;
+  dataUrl: string;
+}
+type BackupOriginal = { kind: 'text'; text: string } | { kind: 'files'; files: BackupFile[] };
+type BackupDocument = Omit<SavedDocument, 'original'> & { original?: BackupOriginal | null };
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+/**
+ * 기기를 바꾸거나 브라우저를 지우기 전에 보관함을 파일로 받아둡니다.
+ * 원본 파일도 함께 담기므로, 원본을 보관한 문서가 많으면 파일이 커지고 개인정보가 들어 있을 수 있습니다.
+ */
 export async function exportBackup(): Promise<Blob> {
   const docs = await listDocuments();
-  return new Blob(
-    [JSON.stringify({ app: 'easy-document', version: 1, documents: docs }, null, 2)],
-    {
-      type: 'application/json',
-    },
+  const documents: BackupDocument[] = await Promise.all(
+    docs.map(async (doc) => {
+      const original = doc.original;
+      if (!original || original.kind === 'text') return { ...doc, original };
+      const files = await Promise.all(
+        original.files.map(async (file) => ({
+          name: file.name,
+          type: file.type,
+          dataUrl: await blobToDataUrl(file.blob),
+        })),
+      );
+      return { ...doc, original: { kind: 'files' as const, files } };
+    }),
   );
+  return new Blob([JSON.stringify({ app: 'easy-document', version: 2, documents }, null, 2)], {
+    type: 'application/json',
+  });
 }
 
 export async function importBackup(file: File): Promise<number> {
-  const data = JSON.parse(await file.text()) as { app?: string; documents?: SavedDocument[] };
+  const data = JSON.parse(await file.text()) as { app?: string; documents?: BackupDocument[] };
   if (data.app !== 'easy-document' || !Array.isArray(data.documents)) {
     throw new Error('not-a-backup');
   }
+  let count = 0;
   for (const doc of data.documents) {
-    if (typeof doc?.id === 'string' && Array.isArray(doc.tasks)) {
-      // 다른 곳에서 만든 파일일 수 있으니 불러올 때도 한 번 더 가립니다
-      const mask = (text: string) => maskPersonalInfo(text ?? '').text;
-      await putDocument({ ...doc, fullText: mask(doc.fullText), memo: mask(doc.memo) });
+    if (typeof doc?.id !== 'string' || !Array.isArray(doc.tasks)) continue;
+    // 다른 곳에서 만든 파일일 수 있으니 불러올 때도 글 결과는 한 번 더 가립니다
+    const mask = (text: string) => maskPersonalInfo(text ?? '').text;
+    let original: SavedOriginal | null = null;
+    if (doc.original?.kind === 'text' && typeof doc.original.text === 'string') {
+      original = { kind: 'text', text: doc.original.text };
+    } else if (doc.original?.kind === 'files' && Array.isArray(doc.original.files)) {
+      const files = await Promise.all(
+        doc.original.files
+          // 데이터 URL만 받습니다. 다른 주소를 불러오게 만드는 파일은 건너뜁니다.
+          .filter((item) => typeof item.dataUrl === 'string' && item.dataUrl.startsWith('data:'))
+          .map(async (item) => ({
+            name: String(item.name),
+            type: String(item.type),
+            blob: await (await fetch(item.dataUrl)).blob(),
+          })),
+      );
+      original = files.length > 0 ? { kind: 'files', files } : null;
     }
+    await putDocument({
+      ...doc,
+      fullText: mask(doc.fullText),
+      memo: mask(doc.memo),
+      original,
+      sourcePassages: original ? doc.sourcePassages : undefined,
+    });
+    count += 1;
   }
-  return data.documents.length;
+  return count;
 }
