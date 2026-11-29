@@ -247,10 +247,64 @@ details.deadline-group > summary {
   margin-left: auto;
 }
 
+.month__weekdays,
 .month__grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 2px;
+}
+
+/* 달들을 위아래로 이어 붙인 스크롤 영역. 휠·트랙패드·손가락으로 넘깁니다.
+   안쪽 끝까지 스크롤해도 페이지 전체가 덩달아 밀리지 않게 막습니다. */
+/* 요일 줄도 스크롤바 자리만큼 비워 두어 아래 날짜 칸과 열을 맞춥니다 */
+.month__weekdays {
+  overflow: hidden;
+  scrollbar-gutter: stable;
+}
+
+.month__scroller {
+  /* 달 위치(offsetTop)를 이 영역 기준으로 재기 위해 기준 요소로 만듭니다 */
+  position: relative;
+  height: 26rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+@media (min-width: 40rem) {
+  .month__scroller {
+    height: 38rem;
+  }
+}
+
+.month__scroller:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.month__section {
+  padding-bottom: var(--space-4);
+}
+
+.month__section-label {
+  padding: var(--space-2) var(--space-1);
+  font-size: var(--font-size-sm);
+  color: var(--color-navy-700);
+}
+
+.month__blank {
+  min-height: 3.25rem;
+}
+
+@media (min-width: 40rem) {
+  .month__blank {
+    min-height: 5.5rem;
+  }
+}
+
+.month__hint {
+  margin-top: var(--space-2);
+  text-align: center;
 }
 
 .month__weekday {
