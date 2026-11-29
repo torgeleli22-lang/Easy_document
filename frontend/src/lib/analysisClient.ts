@@ -3,8 +3,8 @@ import type { AnalysisResult, Category, DocTypeCandidate } from '@shared/schemas
 /**
  * 분석 클라이언트 인터페이스.
  *
- * 목업 구현(mockClient.ts)과 실제 백엔드 구현(httpClient.ts)이 있고,
- * client.ts가 환경 변수를 보고 하나를 고릅니다.
+ * 목업 구현(mockClient.ts)과 실제 서버 구현(httpClient.ts)이 있고,
+ * client.ts가 설정에 따라 하나를 고릅니다.
  * 화면 쪽 코드는 어느 구현인지 알 필요가 없습니다.
  */
 
@@ -22,7 +22,9 @@ export type AnalysisEvent =
   | { type: 'result'; result: AnalysisResult }
   | { type: 'error'; message: string };
 
-export type AnalysisInput = { kind: 'file'; file: File } | { kind: 'text'; text: string };
+export type AnalysisInput =
+  /** 사진 여러 장(한 문서를 순서대로 찍은 것) 또는 PDF 한 개 */
+  { kind: 'files'; files: File[] } | { kind: 'text'; text: string };
 
 export interface AnalyzeOptions {
   /** 사용자가 "이 문서는 ○○예요"라고 골라준 종류. 있으면 그 종류로 보고 점검합니다 */

@@ -214,7 +214,8 @@ export function documentFromResult(
     docType: mask(result.doc_type),
     category: result.category,
     summary: mask(result.summary),
-    keywords: result.keywords.map(mask),
+    // 가린 흔적(*)이 남은 핵심어는 검색에 쓸모가 없으니 아예 저장하지 않습니다.
+    keywords: result.keywords.map(mask).filter((keyword) => keyword && !keyword.includes('*')),
     memo: mask(options.memo),
     savedAt: now,
     viewedAt: now,

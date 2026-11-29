@@ -34,7 +34,7 @@ function pickScenario(input: AnalysisInput, hint?: DocTypeCandidate) {
     return relabel(referenceScenario(input), hint);
   }
 
-  if (input.kind === 'file') return labor;
+  if (input.kind === 'files') return labor;
   if (input.text.includes(laborContractText.slice(0, 20)) || /근로계약/.test(input.text))
     return labor;
   if (/공문|안내|제출|마감|성적/.test(input.text)) return notice;

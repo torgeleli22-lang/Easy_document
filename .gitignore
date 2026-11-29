@@ -7,4 +7,4 @@ dist/
 *.log
 .aws-sam/
 *.tsbuildinfo
-function.zip
+.test-build/
