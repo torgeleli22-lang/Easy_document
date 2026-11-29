@@ -23,7 +23,7 @@ export type JobStatus = 'queued' | 'running' | 'done' | 'failed';
 export const JOB_TTL_SECONDS = 60 * 60;
 /**
  * 이 시간이 지나도록 끝나지 않은 작업은 실패로 봅니다.
- * 작업자 제한 시간(5분)에 대기열에서 기다리는 시간을 더해 넉넉히 잡습니다.
+ * 작업자 제한 시간(5분)에 비동기 호출이 시작되기까지 기다리는 시간을 더해 넉넉히 잡습니다.
  */
 export const STALE_AFTER_MS = 8 * 60 * 1000;
 /** 하루 분석 횟수 기록은 이틀 뒤 지웁니다 (날짜가 바뀐 뒤에도 하루는 남겨 확인용으로) */

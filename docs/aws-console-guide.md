@@ -14,7 +14,7 @@
 | --- | --- | --- | --- |
 | API Gateway (REST) | 서버의 정문 | 경로별 요청 수 제한, WAF 연결(4주차), 나중에 Cognito 로그인 검사 | HTTP API: 더 싸지만 WAF를 바로 붙일 수 없음. Lambda 함수 URL: 요청 수 제한이 없음 |
 | Lambda 4개 | 실제 일 | 요청이 없으면 비용 0, 역할별로 권한을 따로 줄 수 있음 | EC2·컨테이너: 늘 켜져 있어 비용이 들고 관리할 것이 많음 |
-| SQS (+ DLQ) | 분석 작업 대기줄 | API Gateway는 응답을 약 30초만 기다리는데 분석은 1~2분. 동시 처리 수를 묶어 비용 상한을 만들고, 실패를 다시 시도하지 않아 중복 과금을 막음 | Lambda 비동기 호출 + 예약 동시성: 새 계정은 동시 실행 한도(10) 때문에 예약을 걸면 만들어지지 않음 |
+| Lambda 비동기 호출 | 접수와 분석을 떼어 놓기 | API Gateway는 응답을 약 30초만 기다리는데 분석은 1~2분. 접수 Lambda가 작업자를 "맡기고 바로 돌아오는" 방식으로 부름. 재시도 0회로 중복 과금 방지 | SQS 대기열: 동시 처리 수 상한과 실패 보관함이 있지만 이 계정에서는 만들 권한이 없음 |
 | DynamoDB | 분석 작업 기록·하루 분석 횟수, (3주차) 사용자 문서·할 일·핵심어 | 쓴 만큼만 과금(거의 0원), VPC·비밀번호 없이 IAM으로 Lambda와 바로 연결, 깨어나는 지연 없음, TTL로 자동 삭제. 달력 조회는 할 일 키를 기한 순으로 설계해 한 번에 가져옴 | Aurora PostgreSQL: SQL 조회는 자유롭지만 VPC·Secrets Manager 설정, 일시정지 후 깨어나는 지연(약 15초), 자동 삭제 직접 구현이 필요. RDS 상시 인스턴스: 월 $15~25 상시 비용 |
 | S3 | 사진 임시 보관 | 브라우저가 서버를 거치지 않고 직접 올림. API Gateway 요청 한도(10MB)로는 사진 여러 장을 못 받음 | 사진을 API로 직접 보내기: 크기 한도에 걸리고 Lambda 비용이 늘어남 |
 | Bedrock | Claude 호출 | API 키 없이 IAM 권한으로 호출 → 유출될 비밀키가 없음. **Lambda 실행 역할에만 권한을 줘서 Lambda 코드로만 접근 가능** | Anthropic API 직접 호출: 키 보관·교체 부담 |
@@ -155,45 +155,7 @@ aws dynamodb describe-time-to-live --table-name ${PREFIX}easydoc-app
 
 ---
 
-## 3단계. SQS: 분석 대기열
-
-**실패 보관함(DLQ)을 먼저** 만듭니다. 본 대기열이 DLQ를 가리키기 때문입니다.
-
-### 3-1. 실패 보관함
-**SQS** → **대기열 생성**
-
-| 항목 | 값 |
-| --- | --- |
-| 유형 | 표준 |
-| 이름 | `{접두사}easydoc-analysis-dlq` |
-| 메시지 보존 기간 | 4일 |
-| 암호화 | SSE-SQS (기본값) |
-
-### 3-2. 분석 대기열
-**대기열 생성**
-
-| 항목 | 값 | 이유 |
-| --- | --- | --- |
-| 유형 | 표준 | |
-| 이름 | `{접두사}easydoc-analysis` | |
-| 표시 제한 시간 | **6분** (360초) | 작업자 제한 시간(5분)보다 길어야 처리 중인 작업이 다시 나오지 않음 |
-| 메시지 보존 기간 | **1시간** | 그보다 오래 기다린 작업은 화면이 이미 포기함 |
-| 배달 못한 편지 대기열 | 활성화 → `{접두사}easydoc-analysis-dlq`, **최대 수신 수 `1`** | 실패해도 다시 시도하지 않음(중복 과금 방지) |
-| 암호화 | SSE-SQS | |
-
-생성 후 대기열 화면의 **URL**을 메모해 둡니다(5단계에서 씀).
-
-✅ 확인:
-
-```bash
-aws sqs get-queue-attributes --queue-url $(aws sqs get-queue-url --queue-name ${PREFIX}easydoc-analysis --query QueueUrl --output text) --attribute-names VisibilityTimeout MessageRetentionPeriod RedrivePolicy
-```
-
-`VisibilityTimeout` 360, `MessageRetentionPeriod` 3600, `RedrivePolicy`에 `maxReceiveCount":1`이면 통과입니다.
-
----
-
-## 4단계. Lambda 코드 zip 준비
+## 3단계. Lambda 코드 zip 준비
 
 두 방법 중 하나를 고르세요.
 
@@ -203,14 +165,14 @@ aws sqs get-queue-attributes --queue-url $(aws sqs get-queue-url --queue-name ${
 cd ~/Easy_document/backend && npm ci && npm run package && ls dist/*.zip
 ```
 
-`uploads.zip`, `startAnalysis.zip`, `getAnalysis.zip`, `worker.zip` 네 개가 보이면 됩니다. 코드는 5단계에서 함수를 만든 뒤 명령으로 올립니다.
+`uploads.zip`, `startAnalysis.zip`, `getAnalysis.zip`, `worker.zip` 네 개가 보이면 됩니다. 코드는 4단계에서 함수를 만든 뒤 명령으로 올립니다.
 
 **방법 B: GitHub에서 내려받아 콘솔에서 올리기**
 저장소 → **Actions** → `main`의 가장 최근 **CI** 실행 → 아래 **Artifacts**의 `lambda-zips` 내려받기 → 압축 풀기.
 
 ---
 
-## 5단계. Lambda 4개
+## 4단계. Lambda 4개
 
 네 함수 모두 공통으로 이렇게 만듭니다. **Lambda** → **함수 생성** → **새로 작성**
 
@@ -229,7 +191,7 @@ cd ~/Easy_document/backend && npm ci && npm run package && ls dist/*.zip
 | `{접두사}easydoc-get-analysis` | `getAnalysis.handler` | 256MB | 10초 | `get-analysis-policy.json` |
 | `{접두사}easydoc-analysis-worker` | `worker.handler` | **1024MB** | **5분** | `worker-policy.json` |
 
-### 5-1. 함수마다 할 일 (네 번 반복)
+### 4-1. 함수마다 할 일 (네 번 반복)
 1. **함수 생성** (위 공통 값 + 이름)
 2. **코드 올리기**
    - 방법 A (CloudShell):
@@ -243,7 +205,7 @@ cd ~/Easy_document/backend && npm ci && npm run package && ls dist/*.zip
    - 방법 B (콘솔): **코드** 탭 → **업로드 위치** → .zip 파일
 3. **핸들러 바꾸기**: **코드** 탭 아래 **런타임 설정** → 편집 → 핸들러를 표의 값으로 (기본값 `index.handler`가 아님에 주의)
 4. **메모리·제한 시간**: **구성** 탭 → **일반 구성** → 편집
-5. **환경 변수**: **구성** 탭 → **환경 변수** → 편집 (아래 5-2 표)
+5. **환경 변수**: **구성** 탭 → **환경 변수** → 편집 (아래 4-2 표)
 6. **권한 추가**: **구성** 탭 → **권한** → 역할 이름 클릭(IAM으로 이동) → **권한 추가** → **인라인 정책 생성** → **JSON** → 아래 명령 출력 붙여넣기 → 정책 이름 `{접두사}easydoc-access`
 
    ```bash
@@ -252,32 +214,46 @@ cd ~/Easy_document/backend && npm ci && npm run package && ls dist/*.zip
 
    (함수에 맞는 파일 이름으로)
 
-### 5-2. 환경 변수
+### 4-2. 환경 변수
 
-`QUEUE_URL`은 3단계에서 메모한 대기열 URL입니다. 버킷 이름에는 계정 번호를 넣습니다.
+버킷 이름 등 이름에는 접두사를 붙입니다.
 
 | 함수 | 키 | 값 |
 | --- | --- | --- |
 | 모두 | `TABLE_NAME` | `{접두사}easydoc-app` |
 | 모두 | `ALLOWED_ORIGINS` | `https://torgeleli22-lang.github.io,http://localhost:5173` |
 | uploads, worker | `UPLOAD_BUCKET` | `{접두사}easydoc-uploads` |
-| start-analysis | `QUEUE_URL` | `https://sqs.ap-northeast-2.amazonaws.com/계정번호/{접두사}easydoc-analysis` |
+| start-analysis | `WORKER_FUNCTION_NAME` | `{접두사}easydoc-analysis-worker` (분석 작업자 함수 이름) |
 | start-analysis | `DAILY_ANALYSIS_LIMIT` | `100` |
 | worker | `MODEL_ID` | `anthropic.claude-opus-5` |
 | worker | `FALLBACK_MODEL_ID` | `anthropic.claude-opus-4-8` |
 
-### 5-3. 작업자에 대기열 연결
-`{접두사}easydoc-analysis-worker` → **트리거 추가** → **SQS**
+### 4-3. 작업자 비동기 호출 설정
+접수 Lambda(`start-analysis`)는 작업자를 **비동기로** 부릅니다. "맡겼다"는 답만 받고 바로 돌아오므로 분석이 1~2분 걸려도 접수는 즉시 끝납니다.
+작업자가 실패해도 **다시 시도하지 않게** 설정합니다. 같은 문서를 두 번 분석하면 AI 요금이 두 번 나가기 때문입니다.
+
+`{접두사}easydoc-analysis-worker` → **구성** 탭 → **비동기식 호출** → 편집
 
 | 항목 | 값 | 이유 |
 | --- | --- | --- |
-| SQS 대기열 | `{접두사}easydoc-analysis` | |
-| 배치 크기 | `1` | 문서 하나씩 처리 |
-| 최대 동시성 | `3` | 동시에 도는 AI 호출 수 = 비용 상한 |
+| 최대 이벤트 사용 기간 | **1시간** | 그보다 오래 기다린 호출은 화면이 이미 포기함 |
+| 재시도 횟수 | **0** | 중복 과금 방지. 실패 사유는 작업 기록에 남아 화면에 보임 |
 
-"권한이 없다"는 오류가 나면 worker 인라인 정책(SQS 읽기 권한)을 먼저 넣었는지 확인하세요.
+CloudShell로 하려면:
 
-### 5-4. 로그 보관 기간
+```bash
+aws lambda put-function-event-invoke-config --function-name ${PREFIX}easydoc-analysis-worker --maximum-retry-attempts 0 --maximum-event-age-in-seconds 3600
+```
+
+(선택) **동시 실행 상한**: 작업자에 **구성 → 동시성 → 예약된 동시성**을 3 정도로 주면 동시에 도는 AI 호출 수가 묶여 비용 상한이 생깁니다. 다만 계정 전체 한도가 작으면(새 계정은 10) 설정이 거절됩니다. 그때는 넘어가세요. 분석 접수 요청 수 제한(5-5)과 하루 상한(100건)이 비용을 막습니다.
+
+```bash
+aws lambda get-account-settings --query 'AccountLimit.[ConcurrentExecutions,UnreservedConcurrentExecutions]'
+```
+
+첫 숫자가 100 이상이면 예약 동시성을 걸어도 됩니다.
+
+### 4-4. 로그 보관 기간
 함수를 한 번 실행하면 **CloudWatch** → **로그 그룹**에 `/aws/lambda/{접두사}easydoc-…`가 생깁니다. 각각 → **작업** → **보존 설정 편집** → **2주(14일)**. 기본값은 "만료 없음"이라 계속 쌓입니다.
 
 ✅ 확인: 콘솔 **테스트** 탭에서 이벤트를 만들어 실행합니다. 아직 API Gateway가 없어도 Lambda만으로 서버 전체를 시험할 수 있습니다.
@@ -301,9 +277,9 @@ cd ~/Easy_document/backend && npm ci && npm run package && ls dist/*.zip
 
 ---
 
-## 6단계. API Gateway: 서버 주소
+## 5단계. API Gateway: 서버 주소
 
-### 6-1. API와 경로 만들기
+### 5-1. API와 경로 만들기
 **API Gateway** → **API 생성** → **REST API** → 구축 → 새 API, 이름 `{접두사}easydoc-api`, 엔드포인트 유형 **지역**
 
 리소스 만들기 (**리소스 생성**):
@@ -324,7 +300,7 @@ cd ~/Easy_document/backend && npm ci && npm run package && ls dist/*.zip
 
 "API Gateway에 Lambda 호출 권한을 추가할까요?"가 나오면 확인을 누릅니다.
 
-### 6-2. CORS
+### 5-2. CORS
 리소스마다(`/uploads`, `/analyses`, `/analyses/{id}`) 선택 → **CORS 활성화**
 
 | 항목 | 값 |
@@ -336,7 +312,7 @@ cd ~/Easy_document/backend && npm ci && npm run package && ls dist/*.zip
 
 사전 요청(OPTIONS)에 `*`를 쓰는 이유: 쿠키를 쓰지 않고, 실제 응답은 Lambda가 허용된 화면 주소일 때만 내보내기 때문입니다.
 
-### 6-3. 요청 수 초과 응답을 쉬운 말로
+### 5-3. 요청 수 초과 응답을 쉬운 말로
 왼쪽 **게이트웨이 응답** → **제한됨(Throttled)** → 편집
 - 상태 코드: `429`
 - 응답 헤더: `Access-Control-Allow-Origin` = `'*'` (작은따옴표 포함)
@@ -346,11 +322,11 @@ cd ~/Easy_document/backend && npm ci && npm run package && ls dist/*.zip
 cat infra/console/throttled-response.json
 ```
 
-### 6-4. 배포
+### 5-4. 배포
 **API 배포** → 새 스테이지 `prod` → 배포.
 스테이지 화면의 **호출 URL**(`https://….execute-api.ap-northeast-2.amazonaws.com/prod`)이 **서버 주소**입니다. 메모하세요.
 
-### 6-5. 경로별 요청 수 제한
+### 5-5. 경로별 요청 수 제한
 콘솔에서는 스테이지 기본값만 쉽게 바꿀 수 있어서, 경로별 값은 명령으로 넣습니다. `API_ID`는 호출 URL의 `https://` 바로 뒤 10자리입니다.
 
 ```bash
@@ -403,17 +379,16 @@ curl -s -o /dev/null -w '%{http_code}\n' "$API/analyses/00000000-0000-4000-8000-
 
 ---
 
-## 7단계. 감시와 알림
+## 6단계. 감시와 알림
 
-### 7-1. 알림 받을 곳 (SNS)
+### 6-1. 알림 받을 곳 (SNS)
 **SNS** → **주제** → 생성 → 표준, 이름 `{접두사}easydoc-alerts` → **구독 생성** → 프로토콜 이메일, 내 이메일 → 받은 메일의 **Confirm subscription** 클릭
 
-### 7-2. 알람 4개
+### 6-2. 알람 3개
 콘솔(**CloudWatch** → **경보** → **경보 생성**)로 만들어도 되고, 아래 명령으로 한 번에 만들어도 됩니다.
 
 | 알람 | 지표 | 조건 |
 | --- | --- | --- |
-| 처리 못 한 작업 | SQS `{접두사}easydoc-analysis-dlq` · ApproximateNumberOfMessagesVisible | 5분 최대 ≥ 1 |
 | 작업자 오류 | Lambda `{접두사}easydoc-analysis-worker` · Errors | 5분 합계 ≥ 1 |
 | 서버 오류 | API Gateway `{접두사}easydoc-api` · 5XXError | 5분 합계 ≥ 5 |
 | 호출 급증 | API Gateway `{접두사}easydoc-api` · Count | 5분 합계 ≥ 600 |
@@ -421,23 +396,22 @@ curl -s -o /dev/null -w '%{http_code}\n' "$API/analyses/00000000-0000-4000-8000-
 ```bash
 TOPIC=$(aws sns list-topics --query "Topics[?ends_with(TopicArn, ':${PREFIX}easydoc-alerts')].TopicArn" --output text)
 alarm() { aws cloudwatch put-metric-alarm --alarm-name "$1" --namespace "$2" --metric-name "$3" --dimensions "$4" --statistic "$5" --period 300 --evaluation-periods 1 --threshold "$6" --comparison-operator GreaterThanOrEqualToThreshold --treat-missing-data notBreaching --alarm-actions "$TOPIC"; }
-alarm ${PREFIX}easydoc-dead-letter AWS/SQS ApproximateNumberOfMessagesVisible Name=QueueName,Value=${PREFIX}easydoc-analysis-dlq Maximum 1
 alarm ${PREFIX}easydoc-worker-errors AWS/Lambda Errors Name=FunctionName,Value=${PREFIX}easydoc-analysis-worker Sum 1
 alarm ${PREFIX}easydoc-api-5xx AWS/ApiGateway 5XXError Name=ApiName,Value=${PREFIX}easydoc-api Sum 5
 alarm ${PREFIX}easydoc-api-spike AWS/ApiGateway Count Name=ApiName,Value=${PREFIX}easydoc-api Sum 600
 aws cloudwatch describe-alarms --alarm-name-prefix ${PREFIX}easydoc --query 'MetricAlarms[].[AlarmName,StateValue]' --output table
 ```
 
-### 7-3. 예산
+### 6-3. 예산
 **Billing and Cost Management** → **예산** → 예산 생성 → 비용 예산, 월별, 금액 **$30** → 알림 임계값 **실제 80%**, **예상 100%** → 이메일
 
-✅ 확인: 알람 4개가 `OK` 또는 `INSUFFICIENT_DATA`로 보이면 통과입니다(아직 데이터가 없어서).
+✅ 확인: 알람 3개가 `OK` 또는 `INSUFFICIENT_DATA`로 보이면 통과입니다(아직 데이터가 없어서).
 
 ---
 
-## 8단계. 화면 연결
+## 7단계. 화면 연결
 
-6-4단계의 **서버 주소**를 Claude에게 알려 주세요. `frontend/.env.production`에 넣어 PR로 올립니다. 합치면 GitHub Pages가 다시 배포되면서:
+5-4단계의 **서버 주소**를 Claude에게 알려 주세요. `frontend/.env.production`에 넣어 PR로 올립니다. 합치면 GitHub Pages가 다시 배포되면서:
 
 - 체험판 표시가 사라지고
 - 실제 문서 사진·글이 실제로 분석됩니다.
@@ -451,16 +425,16 @@ aws cloudwatch describe-alarms --alarm-name-prefix ${PREFIX}easydoc --query 'Met
 | 증상 | 먼저 볼 곳 |
 | --- | --- |
 | 무엇을 만들든 `explicit deny in an identity-based policy` | 이름 규칙(0-4). 접두사를 붙였는지, `echo $PREFIX`가 비어 있지 않은지 |
-| Lambda 테스트에서 500 `서버에 문제가 생겼어요` | 그 함수의 CloudWatch 로그. `환경 변수 …이(가) 없습니다`면 5-2 확인 |
+| Lambda 테스트에서 500 `서버에 문제가 생겼어요` | 그 함수의 CloudWatch 로그. `환경 변수 …이(가) 없습니다`면 4-2 확인 |
 | `AccessDeniedException` | 오류 메시지의 동작 이름(`dynamodb:PutItem` 등)이 그 함수의 인라인 정책에 있는지, 계정 번호가 맞는지 |
 | 분석이 `failed`, 로그에 `bedrock error` 403 | 0-2 모델 신청 상태. 오류에 나온 동작 이름이 `bedrock-mantle:CreateInference`와 다르면 그 이름을 Claude에게 알려 주세요 |
-| 브라우저에서 CORS 오류 | 6-2를 리소스 세 개 모두에 했는지, 6-4 **다시 배포**했는지 (API Gateway는 고친 뒤 배포해야 반영됨) |
+| 브라우저에서 CORS 오류 | 5-2를 리소스 세 개 모두에 했는지, 5-4 **다시 배포**했는지 (API Gateway는 고친 뒤 배포해야 반영됨) |
 | 사진 올리기 실패 | 1-4 S3 CORS |
 | `오늘 점검할 수 있는 횟수를 모두 썼어요` | 하루 상한(100). 한국 시간 자정에 초기화 |
-| 계속 `queued` | 5-3 트리거가 켜져 있는지, 3-2 표시 제한 시간이 5분보다 긴지 |
+| 계속 `queued` | start-analysis의 `WORKER_FUNCTION_NAME`이 작업자 함수 이름과 같은지, start-analysis 정책에 `lambda:InvokeFunction`이 있는지, 작업자 CloudWatch 로그 |
 
 ## 나중에: 지우고 SAM으로 다시 만들기 (4주차)
 
 손으로 만든 것과 `infra/template.yaml`은 같은 구성입니다. 4주차에 콘솔로 만든 것을 지우고 `sam deploy` 한 줄로 다시 만들어 보면, 손으로 만든 것과 코드로 만든 것의 차이(시간, 실수, 재현성)를 직접 비교할 수 있습니다.
 
-지울 때는 기대는 관계의 거꾸로 합니다: 알람·SNS → API Gateway → Lambda 트리거와 함수 → IAM 역할 → SQS(본 대기열 → DLQ) → DynamoDB → S3(비운 뒤).
+지울 때는 기대는 관계의 거꾸로 합니다: 알람·SNS → API Gateway → Lambda 함수 → IAM 역할 → DynamoDB → S3(비운 뒤).
