@@ -1,5 +1,6 @@
 import { analyzeDocument, type AnalyzeRequest, type ModelConfig } from '../core/analyze';
 import { AnalysisError } from '../core/errors';
+import { DEFAULT_BEDROCK_REGION, DEFAULT_MODEL_ID } from '../core/bedrock';
 import { claimJob, finishJob } from '../core/jobs';
 import type { JobRequest } from '../core/requests';
 import { takeImages } from '../core/uploads';
@@ -13,9 +14,9 @@ import { env } from '../http';
  * - 혹시 같은 호출이 두 번 와도 "대기 → 진행" 조건부 전환 때문에 분석은 한 번만 합니다.
  */
 const modelConfig: ModelConfig = {
-  model: process.env.MODEL_ID ?? 'anthropic.claude-opus-5',
+  model: process.env.MODEL_ID || DEFAULT_MODEL_ID,
   fallbackModel: process.env.FALLBACK_MODEL_ID || null,
-  region: process.env.BEDROCK_REGION || process.env.AWS_REGION,
+  region: process.env.BEDROCK_REGION || DEFAULT_BEDROCK_REGION,
 };
 
 async function toAnalyzeRequest(request: JobRequest): Promise<AnalyzeRequest> {

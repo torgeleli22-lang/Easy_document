@@ -72,7 +72,7 @@ CloudWatch 알람 · AWS Budgets ─▶ 이메일
 | API | API Gateway **REST API** | WAF와 Cognito 인증을 붙이기 위해 ([결정 3](#결정-3-api-gateway는-rest-api)) |
 | 서버 | Lambda (Node.js 22, arm64), 역할별 분리 | |
 | 작업자 호출 | Lambda 비동기 호출, 재시도 0회 | SQS는 학교 계정 권한으로 막힘 ([결정 4](#결정-4-분석은-비동기)) |
-| AI | Bedrock Claude Opus 5 (+ 거절 시 Opus 4.8) | 2주차에 Sonnet과 비교 |
+| AI | Bedrock Claude Sonnet 5.5 (`us.` 추론 프로필, us-east-1, Converse API) | 2주차에 다른 모델과 비교 |
 | DB | DynamoDB 단일 테이블, 주문형 요금: 분석 작업 기록·하루 횟수(1주차), 문서·할 일·핵심어(3주차) | ([결정 6](#결정-6-db는-dynamodb-단일-테이블)) |
 | 파일 | S3 두 곳: 분석용 임시(`uploads/`, 하루 뒤 자동 삭제)와 **원본 보관용**(`originals/{sub}/`, KMS 암호화, 사용자가 지울 때까지) | 원본 보관 추가 |
 | 로그인 | Cognito 사용자 풀 + 관리형 로그인(PKCE) | |
@@ -119,7 +119,7 @@ CloudWatch 알람 · AWS Budgets ─▶ 이메일
 - [x] (추가) 화면을 옮기면 맨 위부터 보이게 수정. 휴대폰에서 결과가 중간부터 보이던 문제
 - [ ] 👤 AWS 루트 계정 MFA, 작업용 사용자(IAM Identity Center) 만들기
 - [ ] 👤 GitHub `main` 브랜치 보호 (PR 필수, CI 통과 필수)
-- [ ] 👤 Bedrock 모델 사용 신청 (Opus 5, Opus 4.8, 비교용 Sonnet. 서울·전역 경로에서 제공되는지 함께 확인)
+- [ ] 👤 Bedrock 모델 사용 신청 (us-east-1에서 Claude Sonnet 5.5)
 - [ ] 👤 평가용 문서 모으기 시작 (§5. 실제 개인 문서 말고 공개 서식·직접 만든 가상 문서)
 
 **완료 조건**: PR에서 CI가 돌고, 공개 사이트에 체험판 표시가 보인다.
@@ -152,7 +152,7 @@ CloudWatch 알람 · AWS Budgets ─▶ 이메일
 - [ ] 측정 스크립트: 기한 정확도, 할 일 재현율, 근거 인용 유효율, 종류 판별 정확도, 건당 비용·시간
 - [ ] **상대 기한은 코드가 계산**: AI는 "기준일 + 기간"만 내고 날짜 계산은 코드가 함 (원래 설계 원칙 복원)
 - [ ] PDF 지원 (Bedrock 문서 입력)
-- [ ] 모델 비교: Opus 5 vs Bedrock에서 쓸 수 있는 최신 Sonnet, 정확도·비용·시간표
+- [ ] 모델 비교: Sonnet 5.5 vs Bedrock에서 쓸 수 있는 다른 모델(Converse라 MODEL_ID만 바꾸면 됨), 정확도·비용·시간표
 - [ ] 측정 결과로 프롬프트 개선 1~2회
 
 **완료 조건 (G4, G5)**: 측정 보고서가 있고, 기한 정확도 90% 이상.
@@ -229,6 +229,8 @@ CloudWatch 알람 · AWS Budgets ─▶ 이메일
 
 ### 결정 2. Bedrock으로 Claude 호출
 API 키 없이 IAM 권한으로 부르므로 비밀키 관리가 사라집니다. 대가로 구조화 출력 대신 도구 호출로 결과를 받고 코드로 검증합니다.
+
+호출 방식은 `bedrock-runtime` **Converse API**입니다(권한 `bedrock:InvokeModel`, 읽기 제한 180초, 재시도 2번). 모델은 `us.anthropic.claude-sonnet-5-5`, 리전은 `us-east-1`입니다. 학교 계정의 실행 역할(SafeRole)에 새 방식(Bedrock Mantle, `bedrock-mantle:CreateInference`) 권한이 없고, 수업에서 정한 호출 방식이 Converse라서 바꿨습니다(2026-11-29). Converse는 모델 회사와 상관없이 같은 모양이라 나중에 모델을 바꿔 비교하기도 쉽습니다. 프롬프트·도구 정의는 Claude 모양으로 두고 `core/bedrock.ts`에서만 Converse 모양으로 바꿉니다. 응답을 한꺼번에 받으므로 출력 상한을 16,000토큰으로 둡니다. 대가: 문서 내용이 분석 중 미국 리전을 거칩니다(저장 안 함).
 
 ### 결정 3. API Gateway는 REST API
 HTTP API가 더 싸고 빠르지만 WAF를 직접 붙일 수 없습니다. 공개 AI 서비스라 요금 남용 방어가 중요해 REST API를 씁니다.
