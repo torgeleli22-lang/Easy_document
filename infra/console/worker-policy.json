@@ -4,33 +4,19 @@
     {
       "Sid": "ReadAndDeleteUploads",
       "Effect": "Allow",
-      "Action": [
-        "s3:GetObject",
-        "s3:DeleteObject"
-      ],
+      "Action": ["s3:GetObject", "s3:DeleteObject"],
       "Resource": "arn:aws:s3:::BUCKET_NAME/uploads/*"
     },
     {
-      "Sid": "QueryDatabase",
+      "Sid": "UpdateJob",
       "Effect": "Allow",
-      "Action": "rds-data:ExecuteStatement",
-      "Resource": "DB_CLUSTER_ARN"
-    },
-    {
-      "Sid": "ReadDatabaseSecret",
-      "Effect": "Allow",
-      "Action": "secretsmanager:GetSecretValue",
-      "Resource": "DB_SECRET_ARN"
+      "Action": "dynamodb:UpdateItem",
+      "Resource": "arn:aws:dynamodb:ap-northeast-2:ACCOUNT_ID:table/PREFIXeasydoc-app"
     },
     {
       "Sid": "ConsumeQueue",
       "Effect": "Allow",
-      "Action": [
-        "sqs:ReceiveMessage",
-        "sqs:DeleteMessage",
-        "sqs:GetQueueAttributes",
-        "sqs:ChangeMessageVisibility"
-      ],
+      "Action": ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ChangeMessageVisibility"],
       "Resource": "arn:aws:sqs:ap-northeast-2:ACCOUNT_ID:PREFIXeasydoc-analysis"
     },
     {

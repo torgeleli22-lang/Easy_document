@@ -13,8 +13,7 @@ export type ErrorCode =
   | 'refused'
   | 'invalid_output'
   | 'upstream'
-  | 'daily_limit'
-  | 'waking';
+  | 'daily_limit';
 
 const STATUS: Record<ErrorCode, number> = {
   bad_request: 400,
@@ -26,7 +25,6 @@ const STATUS: Record<ErrorCode, number> = {
   invalid_output: 502,
   upstream: 502,
   daily_limit: 429,
-  waking: 503,
 };
 
 export class AnalysisError extends Error {
