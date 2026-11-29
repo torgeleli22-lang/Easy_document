@@ -247,10 +247,41 @@ details.deadline-group > summary {
   margin-left: auto;
 }
 
+.month__weekdays,
 .month__grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 2px;
+}
+
+/* 좌우로 끌어 넘기는 창. 이전·이번·다음 달 세 장이 가로로 놓이고, 보이는 건 가운데 한 장입니다.
+   세로 스크롤은 브라우저에 맡기고(pan-y) 가로 움직임만 받습니다. */
+.month__viewport {
+  overflow: hidden;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+}
+
+.month__viewport.is-dragging {
+  cursor: grabbing;
+}
+
+.month__track {
+  display: flex;
+  width: 300%;
+  will-change: transform;
+}
+
+.month__track > .month__grid {
+  flex: 0 0 calc(100% / 3);
+  padding: 0 2px;
+}
+
+.month__hint {
+  margin-top: var(--space-2);
+  text-align: center;
 }
 
 .month__weekday {
