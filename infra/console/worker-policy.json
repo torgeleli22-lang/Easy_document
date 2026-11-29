@@ -21,8 +21,8 @@
       "Effect": "Allow",
       "Action": "bedrock:InvokeModel",
       "Resource": [
-        "arn:aws:bedrock:*::foundation-model/anthropic.*",
-        "arn:aws:bedrock:*:ACCOUNT_ID:inference-profile/*"
+        "arn:aws:bedrock:us-east-1:ACCOUNT_ID:inference-profile/us.anthropic.claude-sonnet-5-5",
+        "arn:aws:bedrock:us-*::foundation-model/anthropic.claude-sonnet-5-5*"
       ]
     }
   ]

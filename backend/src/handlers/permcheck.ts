@@ -2,7 +2,7 @@ import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } fro
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, GetCommand, PutCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { InvokeCommand, LambdaClient } from '@aws-sdk/client-lambda';
-import { converse, DEFAULT_BEDROCK_REGION, DEFAULT_MODEL_ID } from '../core/bedrock';
+import { BEDROCK_REGION, converse, MODEL_ID } from '../core/bedrock';
 
 /**
  * 권한 점검용 Lambda (배포용 아님).
@@ -10,8 +10,8 @@ import { converse, DEFAULT_BEDROCK_REGION, DEFAULT_MODEL_ID } from '../core/bedr
  * 학교 계정처럼 실행 역할을 직접 고칠 수 없을 때, 그 역할로 쉬운말에 필요한 동작을 실제로 한 번씩 해 보고
  * 항목별로 "OK" 또는 거절 사유를 돌려줍니다. 콘솔 안내서 4단계에서 쓰고, 확인이 끝나면 함수를 지웁니다.
  *
- * 환경 변수: UPLOAD_BUCKET, TABLE_NAME, WORKER_FUNCTION_NAME, MODEL_ID, BEDROCK_REGION (작업자와 같은 값)
- *   MODEL_CANDIDATES (선택): MODEL_ID 말고도 시험해 볼 모델 ID들, 쉼표로 구분
+ * 환경 변수: UPLOAD_BUCKET, TABLE_NAME, WORKER_FUNCTION_NAME (작업자와 같은 값)
+ *   Bedrock 리전·모델은 작업자와 같이 코드에 고정된 값(core/bedrock.ts)을 씁니다.
  */
 type Result = Record<string, string>;
 
@@ -67,10 +67,8 @@ export async function handler(): Promise<Result> {
   );
 
   // Bedrock: 작업자와 같은 코드(bedrock-runtime Converse)로 아주 짧은 요청. 모델마다 1원 미만
-  const region = process.env.BEDROCK_REGION || DEFAULT_BEDROCK_REGION;
-  const models = [process.env.MODEL_ID || DEFAULT_MODEL_ID, ...(process.env.MODEL_CANDIDATES ?? '').split(',')]
-    .map((id) => id.trim())
-    .filter((id, index, all) => id && all.indexOf(id) === index);
+  const region = BEDROCK_REGION;
+  const models = [MODEL_ID];
   for (const id of models) {
     await check(results, `bedrock Converse (${id}, ${region})`, async () => {
       const reply = await converse(region, id, { maxTokens: 64, content: '"OK"라고만 답해 주세요.' });

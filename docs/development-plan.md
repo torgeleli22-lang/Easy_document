@@ -152,7 +152,7 @@ CloudWatch 알람 · AWS Budgets ─▶ 이메일
 - [ ] 측정 스크립트: 기한 정확도, 할 일 재현율, 근거 인용 유효율, 종류 판별 정확도, 건당 비용·시간
 - [ ] **상대 기한은 코드가 계산**: AI는 "기준일 + 기간"만 내고 날짜 계산은 코드가 함 (원래 설계 원칙 복원)
 - [ ] PDF 지원 (Bedrock 문서 입력)
-- [ ] 모델 비교: Sonnet 5.5 vs Bedrock에서 쓸 수 있는 다른 모델(Converse라 MODEL_ID만 바꾸면 됨), 정확도·비용·시간표
+- [ ] 모델 비교: Sonnet 5.5 vs Bedrock에서 쓸 수 있는 다른 모델(Converse라 `core/bedrock.ts`의 `MODEL_ID` 한 줄만 바꾸면 됨), 정확도·비용·시간표
 - [ ] 측정 결과로 프롬프트 개선 1~2회
 
 **완료 조건 (G4, G5)**: 측정 보고서가 있고, 기한 정확도 90% 이상.
@@ -230,7 +230,7 @@ CloudWatch 알람 · AWS Budgets ─▶ 이메일
 ### 결정 2. Bedrock으로 Claude 호출
 API 키 없이 IAM 권한으로 부르므로 비밀키 관리가 사라집니다. 대가로 구조화 출력 대신 도구 호출로 결과를 받고 코드로 검증합니다.
 
-호출 방식은 `bedrock-runtime` **Converse API**입니다(권한 `bedrock:InvokeModel`, 읽기 제한 180초, 재시도 2번). 모델은 `us.anthropic.claude-sonnet-5-5`, 리전은 `us-east-1`입니다. 학교 계정의 실행 역할(SafeRole)에 새 방식(Bedrock Mantle, `bedrock-mantle:CreateInference`) 권한이 없고, 수업에서 정한 호출 방식이 Converse라서 바꿨습니다(2026-11-29). Converse는 모델 회사와 상관없이 같은 모양이라 나중에 모델을 바꿔 비교하기도 쉽습니다. 프롬프트·도구 정의는 Claude 모양으로 두고 `core/bedrock.ts`에서만 Converse 모양으로 바꿉니다. 응답을 한꺼번에 받으므로 출력 상한을 16,000토큰으로 둡니다. 대가: 문서 내용이 분석 중 미국 리전을 거칩니다(저장 안 함).
+호출 방식은 `bedrock-runtime` **Converse API**입니다(권한 `bedrock:InvokeModel`, 읽기 제한 180초, 재시도 2번). 모델은 `us.anthropic.claude-sonnet-5-5`, 리전은 `us-east-1`이고 코드에 고정합니다(환경 변수에 남은 예전 모델 ID가 쓰여 실패한 일이 있어서). 학교 계정의 실행 역할(SafeRole)에 새 방식(Bedrock Mantle, `bedrock-mantle:CreateInference`) 권한이 없고, 수업에서 정한 호출 방식이 Converse라서 바꿨습니다(2026-11-29). Converse는 모델 회사와 상관없이 같은 모양이라 나중에 모델을 바꿔 비교하기도 쉽습니다. 프롬프트·도구 정의는 Claude 모양으로 두고 `core/bedrock.ts`에서만 Converse 모양으로 바꿉니다. 응답을 한꺼번에 받으므로 출력 상한을 16,000토큰으로 둡니다. 대가: 문서 내용이 분석 중 미국 리전을 거칩니다(저장 안 함).
 
 ### 결정 3. API Gateway는 REST API
 HTTP API가 더 싸고 빠르지만 WAF를 직접 붙일 수 없습니다. 공개 AI 서비스라 요금 남용 방어가 중요해 REST API를 씁니다.
