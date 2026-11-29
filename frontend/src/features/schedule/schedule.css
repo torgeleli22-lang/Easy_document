@@ -394,3 +394,7 @@ details.deadline-group > summary {
 .day-detail__title {
   font-size: var(--font-size-lg);
 }
+
+.deadline__has-source {
+  font-size: var(--font-size-xs);
+}

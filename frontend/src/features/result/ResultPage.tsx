@@ -232,7 +232,7 @@ export function ResultPage() {
         </div>
       </header>
 
-      {showSave && <SavePanel result={result} onClose={() => setShowSave(false)} />}
+      {showSave && <SavePanel result={result} input={input} onClose={() => setShowSave(false)} />}
 
       <div className="compare">
         <div ref={sourceRef} className="compare__source">
