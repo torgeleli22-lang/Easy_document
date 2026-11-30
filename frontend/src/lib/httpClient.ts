@@ -1,5 +1,6 @@
 import type { AnalysisResult } from '@shared/schemas/result';
 import type { AnalysisClient, AnalysisEvent, AnalysisInput, AnalyzeOptions } from './analysisClient';
+import { MAX_PDF_IMAGE_PAGES, PdfError, preparePdf } from './pdf';
 import { resizeImage } from './resizeImage';
 
 /**
@@ -10,7 +11,8 @@ import { resizeImage } from './resizeImage';
  * 방식입니다(API Gateway는 응답을 30초 정도까지만 기다림). delta 이벤트는 보내지 않습니다.
  */
 
-const MAX_IMAGES = 10;
+/** 서버의 사진 장수 한도. PDF를 사진으로 바꿀 때의 쪽 수 한도와 같습니다 */
+const MAX_IMAGES = MAX_PDF_IMAGE_PAGES;
 
 interface UploadSlot {
   url: string;
@@ -125,27 +127,52 @@ export function createHttpAnalysisClient(baseUrl: string): AnalysisClient {
       };
 
       try {
-        let body: Record<string, unknown>;
+        let body: Record<string, unknown> | undefined;
 
         if (input.kind === 'text') {
           emit({ type: 'progress', stage: 'uploading', message: '문서를 받고 있어요' });
           body = { kind: 'text', text: input.text };
         } else {
-          const files = input.files;
-          if (files.some((file) => !file.type.startsWith('image/'))) {
-            throw new ServerError('PDF 점검은 준비 중이에요. 지금은 사진이나 붙여넣기로 맡겨 주세요.');
+          let files = input.files;
+          const pdfs = files.filter((file) => file.type === 'application/pdf' || /\.pdf$/i.test(file.name));
+          if (pdfs.length > 0) {
+            if (files.length > 1) {
+              throw new ServerError('PDF는 한 번에 한 개만 맡길 수 있어요. 사진과 섞지 말고 따로 맡겨 주세요.');
+            }
+            emit({ type: 'progress', stage: 'uploading', message: 'PDF를 읽고 있어요' });
+            const prepared = await preparePdf(pdfs[0]);
+            if (signal.aborted) return;
+            if (prepared.kind === 'text') {
+              if (prepared.skippedPages > 0) {
+                console.info(`PDF ${prepared.pages}쪽 중 글자가 없는 ${prepared.skippedPages}쪽은 건너뜁니다`);
+              }
+              body = { kind: 'text', text: prepared.text };
+            } else {
+              files = prepared.files;
+            }
           }
-          if (files.length > MAX_IMAGES) {
-            throw new ServerError(`사진은 한 번에 ${MAX_IMAGES}장까지 올릴 수 있어요.`);
+          if (!body) {
+            if (files.some((file) => !file.type.startsWith('image/'))) {
+              throw new ServerError('사진(JPG·PNG)이나 PDF만 맡길 수 있어요.');
+            }
+            if (files.length > MAX_IMAGES) {
+              throw new ServerError(`사진은 한 번에 ${MAX_IMAGES}장까지 올릴 수 있어요.`);
+            }
+            emit({
+              type: 'progress',
+              stage: 'uploading',
+              message:
+                pdfs.length > 0
+                  ? `PDF ${files.length}쪽을 그림으로 올리고 있어요`
+                  : files.length > 1
+                    ? `사진 ${files.length}장을 올리고 있어요`
+                    : '사진을 올리고 있어요',
+            });
+            body = { kind: 'images', ...(await uploadImages(files, signal)) };
           }
-          emit({
-            type: 'progress',
-            stage: 'uploading',
-            message: files.length > 1 ? `사진 ${files.length}장을 올리고 있어요` : '사진을 올리고 있어요',
-          });
-          body = { kind: 'images', ...(await uploadImages(files, signal)) };
         }
 
+        if (!body) return;
         // 사용자가 "이 문서는 ○○예요"라고 고른 경우, 그 종류로 보고 다시 점검하게 합니다.
         if (options?.docTypeHint) body.doc_type_hint = options.docTypeHint.doc_type;
 
@@ -173,7 +200,7 @@ export function createHttpAnalysisClient(baseUrl: string): AnalysisClient {
         emit({
           type: 'error',
           message:
-            error instanceof ServerError
+            error instanceof ServerError || error instanceof PdfError
               ? error.message
               : '서버에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.',
         });
