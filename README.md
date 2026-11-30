@@ -1,3 +1,5 @@
+# https://torgeleli22-lang.github.io/Easy_document/
+
 # 쉬운말
 
 어려운 문서를 사진 한 장으로 올리면, 쉬운 말로 풀어주고 · 해야 할 일과 기한을 정리하고 · 주의할 점을 짚어주는 서비스입니다.
