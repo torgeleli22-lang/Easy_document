@@ -97,7 +97,7 @@ export function CapturePage() {
           <div className="intake">
             <div className="intake__header">
               <h2 className="intake__title title">점검 맡기기</h2>
-              <p className="intake__subtitle">사진은 여러 장을 한 번에 고를 수 있어요</p>
+              <p className="intake__subtitle">사진은 여러 장을 한 번에, PDF는 한 개씩 고를 수 있어요</p>
             </div>
 
             <button
