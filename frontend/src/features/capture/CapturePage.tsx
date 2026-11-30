@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAnalysis } from '@/state/AnalysisContext';
 import { isMockMode } from '@/lib/client';
@@ -41,6 +41,16 @@ const SCOPE = [
   },
 ];
 
+/** 맡길 수 있는 파일인지 (사진 또는 PDF) */
+function isAcceptable(file: File): boolean {
+  return file.type.startsWith('image/') || file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+}
+
+/** 끌어 온 것이 파일인지 (글자를 끌어 온 경우는 무시) */
+function hasFiles(event: DragEvent): boolean {
+  return Array.from(event.dataTransfer?.types ?? []).includes('Files');
+}
+
 /**
  * 첫 화면.
  *
@@ -52,16 +62,80 @@ export function CapturePage() {
   const { start } = useAnalysis();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [pastedText, setPastedText] = useState('');
+  const [notice, setNotice] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+
+  /** 고르기·끌어 놓기·붙여넣기 모두 여기로 모입니다 */
+  const acceptFiles = useCallback(
+    (files: File[]) => {
+      if (files.length === 0) return;
+      const rejected = files.filter((file) => !isAcceptable(file));
+      if (rejected.length > 0) {
+        setNotice(
+          `${rejected.map((file) => file.name || '이 파일').join(', ')}은(는) 맡길 수 없어요. 사진(JPG·PNG)이나 PDF만 받아요. 한글(HWP) 문서는 PDF로 저장해서 맡겨 주세요.`,
+        );
+        return;
+      }
+      setNotice(null);
+      start({ kind: 'files', files });
+      navigate('/analysis');
+    },
+    [start, navigate],
+  );
 
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []);
     // 같은 사진을 다시 골라도 change가 일어나도록 비워 둡니다.
     event.target.value = '';
-    if (files.length === 0) return;
-
-    start({ kind: 'files', files });
-    navigate('/analysis');
+    acceptFiles(files);
   };
+
+  // 화면 어디에 끌어 놓아도 받습니다. 놓친 파일을 브라우저가 열어 버려 화면을 떠나는 일도 막습니다.
+  useEffect(() => {
+    let depth = 0;
+    const onEnter = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      depth += 1;
+      setDragging(true);
+    };
+    const onOver = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    };
+    const onLeave = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) setDragging(false);
+    };
+    const onDrop = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      depth = 0;
+      setDragging(false);
+      acceptFiles(Array.from(event.dataTransfer?.files ?? []));
+    };
+    // Ctrl+V: 복사한 파일이나 캡처한 화면(이미지)이 있으면 맡깁니다. 글자만 있으면 평소처럼 붙여넣어집니다.
+    const onPaste = (event: ClipboardEvent) => {
+      const files = Array.from(event.clipboardData?.files ?? []);
+      if (files.length === 0) return;
+      event.preventDefault();
+      acceptFiles(files);
+    };
+    window.addEventListener('dragenter', onEnter);
+    window.addEventListener('dragover', onOver);
+    window.addEventListener('dragleave', onLeave);
+    window.addEventListener('drop', onDrop);
+    window.addEventListener('paste', onPaste);
+    return () => {
+      window.removeEventListener('dragenter', onEnter);
+      window.removeEventListener('dragover', onOver);
+      window.removeEventListener('dragleave', onLeave);
+      window.removeEventListener('drop', onDrop);
+      window.removeEventListener('paste', onPaste);
+    };
+  }, [acceptFiles]);
 
   const handleTextSubmit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -94,7 +168,13 @@ export function CapturePage() {
             </ul>
           </div>
 
-          <div className="intake">
+          <div className={`intake${dragging ? ' intake--dragging' : ''}`}>
+            {dragging && (
+              <div className="intake__drop" aria-hidden="true">
+                <strong>여기에 놓으면 점검을 시작해요</strong>
+                <span>사진 여러 장 또는 PDF 한 개</span>
+              </div>
+            )}
             <div className="intake__header">
               <h2 className="intake__title title">점검 맡기기</h2>
               <p className="intake__subtitle">사진은 여러 장을 한 번에, PDF는 한 개씩 고를 수 있어요</p>
@@ -107,6 +187,16 @@ export function CapturePage() {
             >
               사진 찍거나 파일 고르기
             </button>
+
+            <p className="intake__shortcut meta">
+              파일을 이 화면에 끌어다 놓거나, 복사한 뒤 <kbd>Ctrl</kbd>+<kbd>V</kbd>로 붙여넣어도 돼요
+            </p>
+
+            {notice && (
+              <p className="intake__notice" role="alert">
+                {notice}
+              </p>
+            )}
 
             <input
               ref={fileInputRef}
