@@ -73,3 +73,17 @@ test('하루 분석 횟수는 한국 시간 날짜로 센다', () => {
   assert.equal(seoulDate(Date.UTC(2026, 10, 29, 15, 30)), '2026-11-30');
   assert.equal(seoulDate(Date.UTC(2026, 10, 29, 14, 59)), '2026-11-29');
 });
+
+test('PDF 요청: 글과 그림 쪽 정보가 맞아야 받는다', () => {
+  const uploadId = '0b6f1c1e-5d2a-4c3b-9a7e-1f2e3d4c5b6a';
+  assert.deepEqual(parseAnalyzeRequest({ kind: 'pdf', text: '본문', uploadId, count: 2, pages: [1, 3] }), {
+    kind: 'pdf',
+    text: '본문',
+    uploadId,
+    count: 2,
+    pages: [1, 3],
+  });
+  throwsCode(() => parseAnalyzeRequest({ kind: 'pdf', text: '본문', uploadId, count: 2, pages: [1] }), 'bad_request');
+  throwsCode(() => parseAnalyzeRequest({ kind: 'pdf', text: '본문', uploadId, count: 1, pages: [0] }), 'bad_request');
+  throwsCode(() => parseAnalyzeRequest({ kind: 'pdf', text: ' ', uploadId, count: 1, pages: [1] }), 'bad_request');
+});

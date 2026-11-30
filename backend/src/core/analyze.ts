@@ -6,6 +6,7 @@ import { splitIntoPassages } from './passages';
 import {
   IMAGE_MODE_INSTRUCTIONS,
   IMAGE_MODE_TOOL,
+  PDF_MODE_INSTRUCTIONS,
   SUBMIT_TOOL_NAME,
   SYSTEM_PROMPT,
   TEXT_MODE_INSTRUCTIONS,
@@ -25,7 +26,12 @@ export interface ImagePart {
   data: string;
 }
 
-export type AnalyzeRequest = ({ kind: 'text'; text: string } | { kind: 'images'; images: ImagePart[] }) & {
+export type AnalyzeRequest = (
+  | { kind: 'text'; text: string }
+  | { kind: 'images'; images: ImagePart[] }
+  /** PDF: 글(원문) + 표가 있는 쪽 그림(참고용). pages는 그림마다 몇 쪽인지 */
+  | { kind: 'pdf'; text: string; images: ImagePart[]; pages: number[] }
+) & {
   /** 사용자가 "이 문서는 ○○예요"라고 골라준 종류. 있으면 그 종류로 보고 점검합니다 */
   docTypeHint?: string;
 };
@@ -73,15 +79,24 @@ function buildUserContent(
     ];
   }
 
-  return [
-    ...request.images.map(
-      (image): Anthropic.ImageBlockParam => ({
-        type: 'image',
-        source: { type: 'base64', media_type: image.mediaType, data: image.data },
-      }),
-    ),
-    { type: 'text', text: `${IMAGE_MODE_INSTRUCTIONS}\n${dateLine}` },
-  ];
+  const image = (part: ImagePart): Anthropic.ImageBlockParam => ({
+    type: 'image',
+    source: { type: 'base64', media_type: part.mediaType, data: part.data },
+  });
+
+  if (request.kind === 'pdf') {
+    const body = passages.map((passage) => `[${passage.id}] ${passage.text}`).join('\n\n');
+    return [
+      // 그림마다 몇 쪽인지 앞에 적어 둡니다.
+      ...request.images.flatMap((part, index): Anthropic.ContentBlockParam[] => [
+        { type: 'text', text: `[표가 있는 ${request.pages[index]}쪽 그림]` },
+        image(part),
+      ]),
+      { type: 'text', text: `${PDF_MODE_INSTRUCTIONS}\n${dateLine}\n\n<document>\n${body}\n</document>` },
+    ];
+  }
+
+  return [...request.images.map(image), { type: 'text', text: `${IMAGE_MODE_INSTRUCTIONS}\n${dateLine}` }];
 }
 
 async function callModel(
@@ -145,13 +160,21 @@ export async function analyzeDocument(
   request: AnalyzeRequest,
   config: ModelConfig,
 ): Promise<AnalysisResult> {
-  // 글은 서버가 원문을 먼저 확정합니다. 사진은 AI가 옮겨 적은 글이 원문이 됩니다.
-  let passages = request.kind === 'text' ? splitIntoPassages(request.text) : [];
-  if (request.kind === 'text' && passages.length === 0) {
+  // 글과 PDF는 서버가 원문을 먼저 확정합니다. 사진은 AI가 옮겨 적은 글이 원문이 됩니다.
+  const hasText = request.kind === 'text' || request.kind === 'pdf';
+  let passages = hasText ? splitIntoPassages(request.text) : [];
+  if (hasText && passages.length === 0) {
     throw new AnalysisError('bad_request', '점검할 내용이 비어 있어요.');
   }
 
-  const tool = request.kind === 'text' ? TEXT_MODE_TOOL : IMAGE_MODE_TOOL;
+  const tool = hasText ? TEXT_MODE_TOOL : IMAGE_MODE_TOOL;
+  // 방식별 비용·시간을 로그로 비교할 수 있게 입력 크기를 남깁니다 (bedrock usage 줄과 함께 봄).
+  console.info('analysis input', {
+    kind: request.kind,
+    passages: passages.length,
+    images: request.kind === 'text' ? 0 : request.images.length,
+    textLength: hasText ? request.text.length : 0,
+  });
   const message = await callWithFallback(config, tool, buildUserContent(request, passages));
   const raw = toolInput(message);
 
@@ -169,7 +192,7 @@ export async function analyzeDocument(
     }
   }
 
-  if (request.kind === 'text') passages = attachPassageNotes(raw, passages);
+  if (hasText) passages = attachPassageNotes(raw, passages);
 
   const { result, report } = verifyEvidence(normalizeResult(raw), passages);
   if (report.dropped > 0 || report.relinked > 0) {
