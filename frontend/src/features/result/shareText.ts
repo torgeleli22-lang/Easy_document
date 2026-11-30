@@ -10,6 +10,12 @@ import { formatDate } from '@/lib/date';
 export function buildShareText(result: AnalysisResult): string {
   const lines: string[] = [`[${result.doc_type}]`, result.summary];
 
+  const keyPoints = result.key_points ?? [];
+  if (keyPoints.length > 0) {
+    lines.push('', '핵심 정리');
+    for (const point of keyPoints) lines.push(`- ${point.text}`);
+  }
+
   if (result.tasks.length > 0) {
     lines.push('', '해야 할 일');
     for (const task of result.tasks) {

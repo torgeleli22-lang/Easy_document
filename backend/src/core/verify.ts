@@ -68,9 +68,14 @@ export function verifyEvidence(
 
   const keep = <T>(value: T | null): value is T => value !== null;
 
+  // 핵심 정리와 표는 인용이 아니라 정리한 글이라 확인할 대상이 없습니다. 없는 구간을 가리키면 연결만 끊습니다.
+  const known = (id: string | null) => (id && index.some((passage) => passage.id === id) ? id : null);
+
   return {
     result: {
       ...result,
+      key_points: result.key_points?.map((point) => ({ ...point, passage_id: known(point.passage_id) })),
+      tables: result.tables?.map((table) => ({ ...table, passage_id: known(table.passage_id) })),
       tasks: result.tasks.map(check).filter(keep),
       terms: result.terms.map(check).filter(keep),
       warnings: result.warnings

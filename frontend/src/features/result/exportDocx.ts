@@ -1,7 +1,8 @@
 import type { Paragraph, Table, TableCell } from 'docx';
-import type { AnalysisResult, Passage } from '@shared/schemas/result';
+import type { AnalysisResult, Passage, SummaryTable } from '@shared/schemas/result';
 import type { AnalysisInput } from '@/lib/analysisClient';
 import { formatDate } from '@/lib/date';
+import { isPdfFile, renderPdfPages } from '@/lib/pdf';
 
 /**
  * 결과를 워드(.docx) 파일로 내려받습니다.
@@ -159,6 +160,38 @@ function taskTable(d: DocxModule, result: AnalysisResult): Table {
   });
 }
 
+/** AI가 다시 짠 표를 워드 표로 */
+function summaryTable(d: DocxModule, table: SummaryTable): Table {
+  const width = Math.floor(100 / table.columns.length);
+  return new d.Table({
+    width: { size: 100, type: d.WidthType.PERCENTAGE },
+    rows: [
+      new d.TableRow({
+        tableHeader: true,
+        children: table.columns.map((column) => cell(d, column, { bold: true, width })),
+      }),
+      ...table.rows.map(
+        (row) => new d.TableRow({ children: row.map((value) => cell(d, value, { width })) }),
+      ),
+    ],
+  });
+}
+
+function imageParagraph(d: DocxModule, data: Uint8Array, type: 'png' | 'jpg'): Paragraph {
+  return new d.Paragraph({
+    children: [
+      new d.ImageRun({
+        data,
+        type,
+        // A4 본문 폭에 맞춘 크기. 세로로 긴 문서 사진을 기준으로 잡았습니다.
+        transformation: { width: 440, height: 600 },
+      }),
+    ],
+    alignment: d.AlignmentType.CENTER,
+    spacing: { after: 200 },
+  });
+}
+
 /** 업로드한 사진을 원본 자리에 순서대로 싣습니다. 워드에 넣을 수 없는 형식은 안내만. */
 async function originalFileBlocks(
   d: DocxModule,
@@ -170,21 +203,18 @@ async function originalFileBlocks(
   for (const file of input.files) {
     if (file.type.startsWith('image/')) {
       const data = new Uint8Array(await file.arrayBuffer());
-      blocks.push(
-        new d.Paragraph({
-          children: [
-            new d.ImageRun({
-              data,
-              type: file.type === 'image/png' ? 'png' : 'jpg',
-              // A4 본문 폭에 맞춘 크기. 세로로 긴 문서 사진을 기준으로 잡았습니다.
-              transformation: { width: 440, height: 600 },
-            }),
-          ],
-          alignment: d.AlignmentType.CENTER,
-          spacing: { after: 200 },
-        }),
-      );
+      blocks.push(imageParagraph(d, data, file.type === 'image/png' ? 'png' : 'jpg'));
       continue;
+    }
+    // PDF는 쪽마다 그림으로 실어 원본 모양을 그대로 남깁니다.
+    if (isPdfFile(file)) {
+      try {
+        const { files } = await renderPdfPages(file);
+        for (const page of files) blocks.push(imageParagraph(d, new Uint8Array(await page.arrayBuffer()), 'jpg'));
+        continue;
+      } catch {
+        // 그리지 못하면 아래 안내로 대신합니다.
+      }
     }
 
     blocks.push(
@@ -228,9 +258,26 @@ export async function buildResultDocx(
       spacing: { after: 280 },
     }),
 
-    heading(d, '한 줄 요약'),
-    new d.Paragraph({ text: result.summary }),
+    heading(d, '요약'),
+    new d.Paragraph({ text: result.summary, spacing: { after: 120 } }),
+    ...(result.key_points ?? []).map(
+      (point) => new d.Paragraph({ text: point.text, bullet: { level: 0 } }),
+    ),
   ];
+
+  const tables = result.tables ?? [];
+  if (tables.length > 0) {
+    children.push(heading(d, '표로 정리'));
+    for (const table of tables) {
+      children.push(
+        new d.Paragraph({ children: [new d.TextRun({ text: table.title, bold: true })], spacing: { before: 120, after: 80 } }),
+        summaryTable(d, table),
+      );
+      if (table.note) {
+        children.push(new d.Paragraph({ children: [new d.TextRun({ text: table.note, color: COLOR_MUTED, size: 20 })] }));
+      }
+    }
+  }
 
   if (result.tasks.length > 0) {
     children.push(heading(d, '해야 할 일과 기한'), taskTable(d, result));

@@ -20,7 +20,7 @@ export interface TextPiece {
   size: number;
 }
 
-export const COLUMN_SEPARATOR = ' | ';
+const COLUMN_SEPARATOR = ' | ';
 
 /** 같은 줄로 보는 세로 차이 (글자 크기 대비) */
 const SAME_LINE_RATIO = 0.5;
@@ -62,13 +62,6 @@ export function layoutLines(pieces: TextPiece[]): string[] {
     }
     return line.replace(/[ \t]+/g, ' ').trim();
   });
-}
-
-/** 칸이 나뉜 줄 비율. 표가 많은 문서인지 가늠하는 데 씁니다 */
-export function tableLineRatio(lines: string[]): { tableLines: number; ratio: number } {
-  const nonEmpty = lines.filter((line) => line.trim() !== '');
-  const tableLines = nonEmpty.filter((line) => line.includes(COLUMN_SEPARATOR)).length;
-  return { tableLines, ratio: nonEmpty.length === 0 ? 0 : tableLines / nonEmpty.length };
 }
 
 /** 글자 층이 사실상 없는 쪽(스캔본)인지. 쪽 번호 정도만 있는 경우도 포함합니다 */

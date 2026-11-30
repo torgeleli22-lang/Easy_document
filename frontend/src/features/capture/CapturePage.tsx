@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAnalysis } from '@/state/AnalysisContext';
 import { isMockMode } from '@/lib/client';
+import { isPdfFile } from '@/lib/pdf';
 import { laborContractText } from '@/mocks/laborContract';
 import { buildDepartmentNotice } from '@/mocks/departmentNotice';
 import './capture.css';
@@ -43,7 +44,7 @@ const SCOPE = [
 
 /** 맡길 수 있는 파일인지 (사진 또는 PDF) */
 function isAcceptable(file: File): boolean {
-  return file.type.startsWith('image/') || file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+  return file.type.startsWith('image/') || isPdfFile(file);
 }
 
 /** 끌어 온 것이 파일인지 (글자를 끌어 온 경우는 무시) */

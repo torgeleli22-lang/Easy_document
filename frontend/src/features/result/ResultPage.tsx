@@ -4,6 +4,8 @@ import type { AnalysisResult } from '@shared/schemas/result';
 import { useAnalysis } from '@/state/AnalysisContext';
 import { ReportSection } from './ReportSection';
 import { SummaryCard } from './cards/SummaryCard';
+import { KeyPointsCard } from './cards/KeyPointsCard';
+import { SummaryTablesCard } from './cards/SummaryTablesCard';
 import { TasksCard } from './cards/TasksCard';
 import { TermsCard } from './cards/TermsCard';
 import { WarningsCard } from './cards/WarningsCard';
@@ -148,6 +150,8 @@ export function ResultPage() {
     navigate('/', { replace: true });
   };
 
+  const keyPoints = result.key_points ?? [];
+  const tables = result.tables ?? [];
   const highWarnings = result.warnings.filter((warning) => warning.level === 'high').length;
   const { general } = groups;
   const hasGeneral = general.tasks.length + general.terms.length + general.warnings.length > 0;
@@ -245,9 +249,20 @@ export function ResultPage() {
         </div>
 
         <article ref={explainRef} className="report compare__explain">
-          <ReportSection number={nextNumber()} title="한 줄 요약">
+          <ReportSection number={nextNumber()} title="요약">
             <SummaryCard summary={result.summary} />
+            {keyPoints.length > 0 && <KeyPointsCard points={keyPoints} onSelect={handleSelect} />}
           </ReportSection>
+
+          {tables.length > 0 && (
+            <ReportSection number={nextNumber()} title="표로 정리" count={`${tables.length}개`}>
+              <p className="note">
+                문서의 표를 합쳐진 칸을 풀어 읽기 쉽게 다시 정리했어요. 값은 원문 그대로이니 중요한
+                숫자는 왼쪽 원본과 한 번 대조해 주세요.
+              </p>
+              <SummaryTablesCard tables={tables} onSelect={handleSelect} />
+            </ReportSection>
+          )}
 
           {groups.passages.length > 0 && (
             <ReportSection

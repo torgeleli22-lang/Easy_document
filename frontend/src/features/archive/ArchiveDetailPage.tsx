@@ -12,6 +12,8 @@ import {
 import { maskText } from '@shared/pii';
 import { formatAgo, formatDate, formatDday, toIso } from '@/lib/date';
 import { downloadIcs } from '@/lib/ics';
+import { KeyPointsCard } from '@/features/result/cards/KeyPointsCard';
+import { SummaryTablesCard } from '@/features/result/cards/SummaryTablesCard';
 import { OriginalSection } from './OriginalSection';
 import './archive.css';
 
@@ -120,6 +122,9 @@ export function ArchiveDetailPage() {
       ) : (
         <section className="card">
           {doc.summary && <p className="archive-detail__summary">{doc.summary}</p>}
+          {doc.keyPoints && doc.keyPoints.length > 0 && (
+            <KeyPointsCard points={doc.keyPoints.map((text) => ({ text, passage_id: null }))} />
+          )}
           <p className={doc.memo ? '' : 'meta'}>
             {doc.memo ? `메모: ${doc.memo}` : '메모가 없어요.'}
           </p>
@@ -132,6 +137,15 @@ export function ArchiveDetailPage() {
               이름·메모 고치기
             </button>
           </div>
+        </section>
+      )}
+
+      {doc.tables && doc.tables.length > 0 && (
+        <section className="card" aria-labelledby="tables-title">
+          <h2 className="card__title" id="tables-title">
+            표로 정리
+          </h2>
+          <SummaryTablesCard tables={doc.tables.map((table) => ({ ...table, passage_id: null }))} />
         </section>
       )}
 

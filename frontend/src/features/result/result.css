@@ -24,6 +24,11 @@
   margin-top: var(--space-5);
 }
 
+/* 넓은 표가 있어도 칸이 화면 밖으로 늘어나지 않게 합니다(표는 자기 칸 안에서 옆으로 밀어 봄) */
+.compare > * {
+  min-width: 0;
+}
+
 @media (min-width: 64rem) {
   .compare {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
