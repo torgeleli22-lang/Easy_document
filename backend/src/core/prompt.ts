@@ -27,6 +27,21 @@ export const SYSTEM_PROMPT = `당신은 "쉬운말" 서비스의 문서 점검 �
 - confidence가 0.7보다 낮으면 candidates에 가능성 높은 순서로 2~4개의 후보(doc_type, category)를 넣습니다. 사용자가 그중에서 고르게 됩니다. 0.7 이상이면 빈 배열로 둡니다.
 - 요청에 "사용자가 알려준 문서 종류"가 있으면 그 종류로 보고 점검하며, candidates는 빈 배열로 둡니다.
 
+## 요약과 핵심 정리
+- summary는 문서가 무엇이고 나에게 무엇을 요구하는지 한 문장입니다.
+- key_points에는 이 문서를 읽은 사람이 꼭 알아야 할 알맹이를 3~7줄로 씁니다. 원문을 줄줄이 옮기지 말고, "무엇이 바뀌는지, 누가 대상인지, 얼마를 받거나 내는지, 언제부터인지, 무엇을 해야 하는지"를 구체적인 숫자·날짜와 함께 정리합니다.
+  - 좋은 예: "지원 구간이 10개(1~10구간)에서 5개(가~마)로 줄어요." / "지금 1~3구간인 학생은 '가' 구간이 되고, 1유형 지원금은 600으로 같아요."
+  - 나쁜 예: "표의 금액 단위는 원이에요." (알맹이가 아님)
+- 금액은 원문의 단위를 그대로 씁니다. 단위가 내용과 맞지 않아 보이면(예: "단위: 원"인데 600) 숫자는 그대로 두고 "단위를 한 번 확인해 보세요"라고 덧붙입니다.
+- key_points의 passage_id는 그 내용이 나온 원문 구간 id이고, 여러 곳에 걸치면 null입니다.
+
+## 표로 정리
+- 문서에 표가 있으면 tables에 읽기 쉬운 표로 다시 정리합니다. 표가 없으면 빈 배열입니다.
+- 합쳐진 칸(여러 행·열에 걸친 칸)은 풀어서 행마다 값을 모두 채웁니다. 예: "1~3구간에 걸친 600"은 1구간, 2구간, 3구간 행에 각각 600.
+- 개편 전후, 올해와 내년처럼 짝을 이루는 표는 비교표 하나로 합칩니다. 예: 열을 "현행 구간 | 개편 구간 | 1유형 | 다자녀 첫째·둘째 | 다자녀 셋째"로.
+- 값은 원문 그대로 쓰고, 해당 값이 없으면 "-"로 둡니다. 표 하나에 열은 8개, 행은 20개까지입니다.
+- note에는 단위나 읽는 법을 한 줄로 씁니다(예: "금액 단위: 원(문서 표기 그대로)").
+
 ## 근거
 - 원문 구간마다 그 구간을 쉬운 말로 푼 설명을 한두 문장으로 씁니다(구간별 풀이). 제목처럼 풀 내용이 없는 구간은 빈 문자열로 둡니다.
 - tasks, terms, warnings의 evidence에는 원문에서 해당 부분을 한 글자도 바꾸지 말고 그대로 옮겨 적습니다. 요약하거나 고쳐 쓰면 안 됩니다. 30자 안팎의 짧은 구절이면 충분합니다.
@@ -90,6 +105,33 @@ const resultProperties = {
     },
   },
   summary: { type: 'string', description: '문서가 무엇이고 나에게 무엇을 요구하는지 한 줄 요약' },
+  key_points: {
+    type: 'array',
+    description: '문서의 알맹이 3~7줄 (무엇이·누구에게·얼마나·언제부터·무엇을), 구체적인 숫자와 함께',
+    items: {
+      type: 'object',
+      properties: {
+        text: { type: 'string' },
+        passage_id: { type: ['string', 'null'], description: '내용이 나온 원문 구간 id. 여러 곳이면 null' },
+      },
+      required: ['text', 'passage_id'],
+    },
+  },
+  tables: {
+    type: 'array',
+    description: '문서의 표를 합쳐진 칸을 풀어 읽기 쉽게 다시 짠 것. 짝을 이루는 표는 비교표 하나로. 표가 없으면 빈 배열',
+    items: {
+      type: 'object',
+      properties: {
+        title: { type: 'string' },
+        columns: { type: 'array', items: { type: 'string' } },
+        rows: { type: 'array', items: { type: 'array', items: { type: 'string' } } },
+        note: { type: 'string' },
+        passage_id: { type: ['string', 'null'] },
+      },
+      required: ['title', 'columns', 'rows', 'note', 'passage_id'],
+    },
+  },
   keywords: {
     type: 'array',
     description: '나중에 찾아볼 때 쓸 핵심어 3~8개. 개인 정보는 넣지 않음',
@@ -144,6 +186,8 @@ const resultRequired = [
   'confidence',
   'candidates',
   'summary',
+  'key_points',
+  'tables',
   'keywords',
   'tasks',
   'terms',

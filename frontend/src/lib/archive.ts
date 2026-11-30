@@ -5,6 +5,7 @@ import type {
   DeadlineKind,
   Passage,
   SourceKind,
+  SummaryTable,
   WarningLevel,
 } from '@shared/schemas/result';
 import { maskPersonalInfo } from '@shared/pii';
@@ -56,6 +57,10 @@ export interface SavedDocument {
   docType: string;
   category: Category;
   summary: string;
+  /** 핵심 정리. 이 기능이 생기기 전에 저장한 문서에는 없습니다 */
+  keyPoints?: string[];
+  /** 표로 정리 */
+  tables?: SummaryTable[];
   keywords: string[];
   memo: string;
   /** 처음 보관한 시각 (ISO) */
@@ -261,6 +266,14 @@ export function documentFromResult(
     docType: mask(result.doc_type),
     category: result.category,
     summary: mask(result.summary),
+    keyPoints: (result.key_points ?? []).map((point) => mask(point.text)),
+    tables: (result.tables ?? []).map((table) => ({
+      ...table,
+      title: mask(table.title),
+      columns: table.columns.map(mask),
+      rows: table.rows.map((row) => row.map(mask)),
+      note: mask(table.note),
+    })),
     // 가린 흔적(*)이 남은 핵심어는 검색에 쓸모가 없으니 아예 저장하지 않습니다.
     keywords: result.keywords.map(mask).filter((keyword) => keyword && !keyword.includes('*')),
     memo: mask(options.memo),
@@ -365,6 +378,7 @@ export function searchDocuments(
       const head = [doc.title, doc.docType, ...doc.keywords].join(' ').toLowerCase();
       const body = [
         doc.summary,
+        ...(doc.keyPoints ?? []),
         doc.memo,
         doc.fullText,
         ...doc.tasks.map((task) => task.action),
@@ -489,6 +503,8 @@ export async function importBackup(file: File): Promise<number> {
       ...doc,
       fullText: mask(doc.fullText),
       memo: mask(doc.memo),
+      keyPoints: Array.isArray(doc.keyPoints) ? doc.keyPoints.map((point) => mask(String(point))) : undefined,
+      tables: Array.isArray(doc.tables) ? doc.tables : undefined,
       original,
       sourcePassages: original ? doc.sourcePassages : undefined,
     });

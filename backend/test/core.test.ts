@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { splitIntoPassages } from '../src/core/passages';
-import { attachPassageNotes, fullTextOf, normalizeResult, normalizeTranscribedPassages } from '../src/core/validate';
+import {
+  attachPassageNotes,
+  fullTextOf,
+  normalizeKeyPoints,
+  normalizeResult,
+  normalizeTables,
+  normalizeTranscribedPassages,
+} from '../src/core/validate';
 import { verifyEvidence } from '../src/core/verify';
 
 test('빈 줄로 문단을 나누고 순서대로 id를 붙인다', () => {
@@ -160,4 +167,46 @@ test('전체 글은 구간 순서대로 잇는다', () => {
     { id: 'p1', text: '첫째 문단', order: 1 },
   ]);
   assert.equal(text, '첫째 문단\n\n둘째 문단');
+});
+
+test('표로 정리: 칸 수를 열에 맞추고 빈 행과 열이 하나뿐인 표는 뺀다', () => {
+  const tables = normalizeTables([
+    {
+      title: '지원구간 개편',
+      columns: ['현행 구간', '개편 구간', '1유형'],
+      rows: [['1구간', '가', 600], ['10구간'], ['', '', ''], 'bad'],
+      note: '단위: 원',
+      passage_id: 'p3',
+    },
+    { title: '한 열', columns: ['구분'], rows: [['a']], note: '', passage_id: null },
+  ]);
+  assert.equal(tables.length, 1);
+  assert.deepEqual(tables[0].rows, [
+    ['1구간', '가', '600'],
+    ['10구간', '-', '-'],
+  ]);
+});
+
+test('핵심 정리: 빈 줄과 겹치는 줄을 뺀다', () => {
+  const points = normalizeKeyPoints([
+    { text: '구간이 5개로 줄어요', passage_id: 'p2' },
+    { text: '구간이 5개로 줄어요', passage_id: null },
+    { text: '  ', passage_id: null },
+  ]);
+  assert.deepEqual(points, [{ text: '구간이 5개로 줄어요', passage_id: 'p2' }]);
+});
+
+test('핵심 정리·표가 없는 구간을 가리키면 연결만 끊는다', () => {
+  const passages = [{ id: 'p1', text: '본문', order: 1 }];
+  const base = normalizeResult({ summary: '요약', confidence: 0.9 });
+  const { result } = verifyEvidence(
+    {
+      ...base,
+      key_points: [{ text: 'a', passage_id: 'p9' }],
+      tables: [{ title: 't', columns: ['a', 'b'], rows: [['1', '2']], note: '', passage_id: 'p1' }],
+    },
+    passages,
+  );
+  assert.equal(result.key_points?.[0].passage_id, null);
+  assert.equal(result.tables?.[0].passage_id, 'p1');
 });

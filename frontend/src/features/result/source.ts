@@ -1,16 +1,27 @@
 import type { Passage } from '@shared/schemas/result';
 import type { AnalysisInput } from '@/lib/analysisClient';
+import { isPdfFile } from '@/lib/pdf';
 
 /**
  * 결과 화면 왼쪽에 보여줄 원본.
  *
- * 사용자가 올린 그대로를 보여주는 것이 원칙입니다. 원본 모양 그대로 보여줄 수
- * 없는 형식(PDF 등)만 AI가 옮겨 적은 글로 대신합니다.
+ * 사용자가 올린 그대로를 보여주는 것이 원칙입니다. PDF는 쪽마다 그림으로 그려서 보여줍니다.
+ * 원본 모양 그대로 보여줄 수 없는 경우만 AI가 옮겨 적은 글로 대신합니다.
  */
 export type SourceView =
   | { kind: 'text'; text: string }
   | { kind: 'images'; files: File[] }
+  | { kind: 'pdf'; file: File }
   | { kind: 'transcript'; fileName: string | null };
+
+/** 파일 목록을 원본 칸에 보여줄 모양으로 (사진들, PDF 한 개, 그 밖) */
+export function sourceFromFiles(files: File[]): SourceView {
+  if (files.length > 0 && files.every((file) => file.type.startsWith('image/'))) {
+    return { kind: 'images', files };
+  }
+  if (files.length === 1 && isPdfFile(files[0])) return { kind: 'pdf', file: files[0] };
+  return { kind: 'transcript', fileName: files[0]?.name ?? null };
+}
 
 /** 입력에 담긴 파일 목록 (사진 여러 장 또는 PDF 한 개). 글 입력이면 빈 목록 */
 export function filesOf(input: AnalysisInput): File[] {
@@ -21,11 +32,7 @@ export function sourceFromInput(input: AnalysisInput | null): SourceView {
   if (!input) return { kind: 'transcript', fileName: null };
   if (input.kind === 'text') return { kind: 'text', text: input.text };
 
-  const files = filesOf(input);
-  if (files.length > 0 && files.every((file) => file.type.startsWith('image/'))) {
-    return { kind: 'images', files };
-  }
-  return { kind: 'transcript', fileName: files[0]?.name ?? null };
+  return sourceFromFiles(filesOf(input));
 }
 
 /** 원문을 구간 단위로 자른 조각. passageId가 없으면 풀이가 붙지 않은 부분입니다 */

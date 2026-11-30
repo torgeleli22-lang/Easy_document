@@ -93,6 +93,29 @@ export interface Warning {
   source_kind: SourceKind;
 }
 
+/**
+ * 핵심 정리 한 줄. "무엇이, 누구에게, 얼마나, 언제부터"처럼 문서의 알맹이를 구체적인 숫자와 함께 적습니다.
+ */
+export interface KeyPoint {
+  text: string;
+  /** 이 내용이 나온 원문 구간. 여러 곳에 걸치거나 모르면 null */
+  passage_id: string | null;
+}
+
+/**
+ * 문서의 표를 읽기 쉽게 다시 짠 것.
+ * 합쳐진 칸은 풀어서 행마다 값을 채우고, 개편 전후처럼 짝을 이루는 표는 비교표 하나로 합칩니다.
+ */
+export interface SummaryTable {
+  title: string;
+  columns: string[];
+  /** 각 행의 칸 수는 columns와 같습니다 */
+  rows: string[][];
+  /** 단위, 읽는 법 같은 짧은 설명. 없으면 빈 문자열 */
+  note: string;
+  passage_id: string | null;
+}
+
 /** 확신도가 낮을 때 사용자에게 "이 문서가 무엇인가요?"라고 물을 후보 */
 export interface DocTypeCandidate {
   doc_type: string;
@@ -113,6 +136,10 @@ export interface AnalysisResult {
   candidates: DocTypeCandidate[];
   /** 문서가 무엇이고 나에게 무엇을 요구하는지 한 줄 요약 */
   summary: string;
+  /** 핵심 정리 (3~7줄). 예전에 저장된 결과에는 없을 수 있습니다 */
+  key_points?: KeyPoint[];
+  /** 표로 정리. 문서에 표가 없으면 빈 배열. 예전 결과에는 없을 수 있습니다 */
+  tables?: SummaryTable[];
   /**
    * 나중에 보관함에서 찾을 때 쓸 핵심어 3~8개 (기관명, 제도명, 대상 등).
    * 일정 화면에서도 기한 옆에 붙여 무슨 일인지 바로 알아보게 합니다.

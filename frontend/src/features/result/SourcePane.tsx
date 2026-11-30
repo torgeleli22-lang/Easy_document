@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { Passage, PassageRegion } from '@shared/schemas/result';
+import { MAX_PREVIEW_PAGES, renderPdfPages } from '@/lib/pdf';
 import { splitByPassages, type SourceView } from './source';
 
 interface Props {
@@ -48,10 +49,16 @@ export function SourcePane({ source, passages, activeId, onSelect }: Props) {
 
   // 글을 붙여넣었는데 구간을 하나도 찾지 못했거나, 원본 모양을 보여줄 수 없는 형식이면
   // 옮겨 적은 글로 대신합니다.
+  // PDF는 쪽마다 그림으로 그립니다. 그리지 못하면(손상된 파일 등) 옮겨 적은 글로 대신합니다.
+  const pdf = usePdfPages(source.kind === 'pdf' ? source.file : null);
+  const pageFiles = source.kind === 'images' ? source.files : pdf.files;
+  const hasPages = pageFiles !== null && pageFiles.length > 0;
+
   const showTranscript =
     source.kind === 'transcript' ||
     (source.kind === 'text' && segments === null) ||
-    (source.kind === 'images' && view === 'transcript');
+    (source.kind === 'pdf' && pdf.failed) ||
+    ((source.kind === 'images' || source.kind === 'pdf') && view === 'transcript');
 
   // 읽는 위치가 바뀌면 원본을 그 자리로 옮깁니다. 페이지 전체가 아니라 이 칸만 움직입니다.
   useEffect(() => {
@@ -85,7 +92,7 @@ export function SourcePane({ source, passages, activeId, onSelect }: Props) {
           {source.kind === 'transcript' ? '원문 (옮겨 적은 글)' : '올리신 원본'}
         </span>
 
-        {source.kind === 'images' && (
+        {(source.kind === 'images' || (source.kind === 'pdf' && !pdf.failed)) && (
           <div className="source-pane__tabs" role="group" aria-label="원본 보기 방식">
             <button
               type="button"
@@ -93,7 +100,7 @@ export function SourcePane({ source, passages, activeId, onSelect }: Props) {
               aria-pressed={view === 'original'}
               onClick={() => setView('original')}
             >
-              사진
+              {source.kind === 'pdf' ? 'PDF' : '사진'}
             </button>
             <button
               type="button"
@@ -143,13 +150,33 @@ export function SourcePane({ source, passages, activeId, onSelect }: Props) {
               ),
             )}
           </p>
-        ) : source.kind === 'images' ? (
-          <ImagePages files={source.files} passages={ordered} activeId={activeId} onSelect={onSelect} />
+        ) : hasPages ? (
+          <ImagePages
+            files={pageFiles}
+            label={source.kind === 'pdf' ? '쪽' : '장'}
+            passages={ordered}
+            activeId={activeId}
+            onSelect={onSelect}
+          />
+        ) : source.kind === 'pdf' ? (
+          <p className="source-pane__note">PDF를 그리고 있어요…</p>
         ) : null}
+
+        {source.kind === 'pdf' && !showTranscript && pdf.pages > MAX_PREVIEW_PAGES && (
+          <p className="source-pane__note">
+            전체 {pdf.pages}쪽 중 앞의 {MAX_PREVIEW_PAGES}쪽만 보여드려요.
+          </p>
+        )}
+
+        {source.kind === 'pdf' && pdf.failed && (
+          <p className="source-pane__note">
+            {source.file.name} 파일을 그리지 못해, AI가 옮겨 적은 글로 보여드려요.
+          </p>
+        )}
 
         {source.kind === 'transcript' && source.fileName && (
           <p className="source-pane__note">
-            {source.fileName} 파일은 아직 원본 모양 그대로 보여드리지 못해, AI가 옮겨 적은 글로
+            {source.fileName} 파일은 원본 모양 그대로 보여드리지 못해, AI가 옮겨 적은 글로
             보여드려요.
           </p>
         )}
@@ -207,8 +234,31 @@ function Transcript({ passages, activeId, onSelect }: TranscriptProps) {
   );
 }
 
+/** PDF를 쪽 그림으로 그립니다. 브라우저 안에서만 그리고 서버로 보내지 않습니다 */
+function usePdfPages(file: File | null): { files: File[] | null; pages: number; failed: boolean } {
+  const [state, setState] = useState<{ files: File[] | null; pages: number; failed: boolean }>({
+    files: null,
+    pages: 0,
+    failed: false,
+  });
+  useEffect(() => {
+    if (!file) return;
+    let cancelled = false;
+    setState({ files: null, pages: 0, failed: false });
+    renderPdfPages(file)
+      .then((rendered) => !cancelled && setState({ files: rendered.files, pages: rendered.pages, failed: false }))
+      .catch(() => !cancelled && setState({ files: null, pages: 0, failed: true }));
+    return () => {
+      cancelled = true;
+    };
+  }, [file]);
+  return state;
+}
+
 interface ImagePagesProps {
   files: File[];
+  /** 쪽 번호에 붙일 말 ("쪽" 또는 "장") */
+  label: string;
   passages: Passage[];
   activeId: string | null;
   onSelect: (passageId: string) => void;
@@ -226,7 +276,7 @@ function clampRegion(region: PassageRegion): { top: number; bottom: number } {
  * 읽고 있는 구간의 위치를 알면 그 가로 띠만 밝게 두고 위아래를 가립니다.
  * 위치를 모르는 구간이면 사진을 가리지 않고 그대로 둡니다.
  */
-function ImagePages({ files, passages, activeId, onSelect }: ImagePagesProps) {
+function ImagePages({ files, label, passages, activeId, onSelect }: ImagePagesProps) {
   const [urls, setUrls] = useState<string[]>([]);
 
   // 사진은 브라우저 안에서만 보여줍니다. 화면을 떠나면 바로 놓아줍니다.
@@ -249,10 +299,11 @@ function ImagePages({ files, passages, activeId, onSelect }: ImagePagesProps) {
 
         return (
           <figure key={url} className="source-image">
-            <img src={url} alt={`올리신 사진 ${imageIndex + 1}번째 장`} />
+            <img src={url} alt={`올리신 원본 ${imageIndex + 1}${label}`} />
             {files.length > 1 && (
               <figcaption className="source-image__caption">
                 {imageIndex + 1} / {files.length}
+                {label === '쪽' ? '쪽' : ''}
               </figcaption>
             )}
 

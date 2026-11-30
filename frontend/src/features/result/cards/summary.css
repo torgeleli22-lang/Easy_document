@@ -1,0 +1,100 @@
+/* 핵심 정리·표로 정리: 결과 화면과 보관함 상세에서 함께 씁니다 */
+
+/* ── 핵심 정리 ─────────────────────────────────────── */
+
+.key-points {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+  padding: 0;
+  list-style: none;
+}
+
+.key-points__item {
+  position: relative;
+  padding: var(--space-3) var(--space-3) var(--space-3) calc(var(--space-3) + 0.9rem);
+  line-height: 1.6;
+  background: var(--color-accent-soft);
+  border-radius: var(--radius);
+}
+
+.key-points__item::before {
+  content: '';
+  position: absolute;
+  top: calc(var(--space-3) + 0.6em);
+  left: var(--space-3);
+  width: 0.4rem;
+  height: 0.4rem;
+  background: var(--color-navy-700);
+  border-radius: 50%;
+}
+
+.key-points__link {
+  margin-left: var(--space-2);
+  padding: 0;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  color: var(--color-accent);
+  text-decoration: underline;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+/* ── 표로 정리 ─────────────────────────────────────── */
+
+.summary-tables {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.summary-table {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.summary-table__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.summary-table__scroll {
+  overflow-x: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.summary-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.summary-table th,
+.summary-table td {
+  padding: var(--space-2) var(--space-3);
+  text-align: left;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.summary-table thead th {
+  color: var(--color-text-on-dark);
+  background: var(--color-navy-700);
+}
+
+.summary-table tbody th {
+  background: var(--color-surface-sunken);
+}
+
+.summary-table tbody tr:last-child th,
+.summary-table tbody tr:last-child td {
+  border-bottom: 0;
+}

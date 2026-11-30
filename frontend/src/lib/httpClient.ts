@@ -1,6 +1,6 @@
 import type { AnalysisResult } from '@shared/schemas/result';
 import type { AnalysisClient, AnalysisEvent, AnalysisInput, AnalyzeOptions } from './analysisClient';
-import { MAX_PDF_IMAGE_PAGES, PdfError, preparePdf } from './pdf';
+import { MAX_PDF_IMAGE_PAGES, PdfError, isPdfFile, preparePdf } from './pdf';
 import { resizeImage } from './resizeImage';
 
 /**
@@ -134,7 +134,7 @@ export function createHttpAnalysisClient(baseUrl: string): AnalysisClient {
           body = { kind: 'text', text: input.text };
         } else {
           let files = input.files;
-          const pdfs = files.filter((file) => file.type === 'application/pdf' || /\.pdf$/i.test(file.name));
+          const pdfs = files.filter(isPdfFile);
           if (pdfs.length > 0) {
             if (files.length > 1) {
               throw new ServerError('PDF는 한 번에 한 개만 맡길 수 있어요. 사진과 섞지 말고 따로 맡겨 주세요.');

@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useMemo, useState } from 'react';
 import { removeOriginal, type SavedDocument } from '@/lib/archive';
 import { SourcePane } from '@/features/result/SourcePane';
-import type { SourceView } from '@/features/result/source';
+import { sourceFromFiles, type SourceView } from '@/features/result/source';
 
 interface Props {
   doc: SavedDocument;
@@ -34,10 +34,7 @@ export const OriginalSection = forwardRef<HTMLElement, Props>(function OriginalS
   const source: SourceView | null = useMemo(() => {
     if (!original) return null;
     if (original.kind === 'text') return { kind: 'text', text: original.text };
-    if (files.length > 0 && files.every((file) => file.type.startsWith('image/'))) {
-      return { kind: 'images', files };
-    }
-    return { kind: 'transcript', fileName: files[0]?.name ?? null };
+    return sourceFromFiles(files);
   }, [original, files]);
 
   // PDF처럼 원본 모양을 칸 안에 그릴 수 없는 파일은 따로 열 수 있게 합니다

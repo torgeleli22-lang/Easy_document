@@ -60,6 +60,25 @@ export function buildDepartmentNotice(today: Date = new Date()) {
     summary:
       '교무처가 조교에게 보낸 공문이에요. 성적 입력, 이의신청 처리, 근무상황부 제출에 각각 마감일이 있어요.',
     keywords: ['교무처', '성적 입력', '이의신청', '근무상황부', '학사정보시스템', '2학기'],
+    key_points: [
+      { text: `성적 입력은 ${official(gradeDue)} 오후 6시에 마감돼요. 이후에는 성적정정원으로만 고칠 수 있어요.`, passage_id: 'p2' },
+      { text: `학생 이의신청 처리 결과는 ${official(appealDue)}까지 시스템에 올려야 해요.`, passage_id: 'p3' },
+      { text: `조교 근무상황부는 ${official(logDue)}까지 교무처에 내야 해요. 안 내면 다음 학기 조교 배정에 반영될 수 있어요.`, passage_id: 'p4' },
+      { text: '학과는 담당 교수님께 기한을 미리 알려 드려야 해요.', passage_id: 'p1' },
+    ],
+    tables: [
+      {
+        title: '마감 일정 한눈에 보기',
+        columns: ['할 일', '마감', '대상', '놓치면'],
+        rows: [
+          ['성적 입력', `${official(gradeDue)} 18:00`, '담당 교수', '성적정정원 제출로만 정정'],
+          ['이의신청 처리 결과 등록', official(appealDue), '학과', '-'],
+          ['근무상황부 제출', official(logDue), '조교', '다음 학기 조교 배정에 반영'],
+        ],
+        note: '문서 2~4번 항목을 표로 모았어요.',
+        passage_id: null,
+      },
+    ],
     full_text: text,
     passages: [
       {

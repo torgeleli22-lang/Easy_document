@@ -3,9 +3,11 @@ import type {
   Category,
   DeadlineKind,
   DocTypeCandidate,
+  KeyPoint,
   Passage,
   PassageRegion,
   SourceKind,
+  SummaryTable,
   Task,
   Term,
   Warning,
@@ -54,6 +56,42 @@ const isoDate = (value: unknown): string | null => {
 export type ModelResult = Omit<AnalysisResult, 'passages' | 'full_text'>;
 
 const MAX_KEYWORDS = 8;
+const MAX_KEY_POINTS = 8;
+const MAX_TABLES = 4;
+const MAX_TABLE_COLUMNS = 8;
+const MAX_TABLE_ROWS = 30;
+
+/** 핵심 정리: 빈 줄과 겹치는 줄을 뺍니다 */
+export function normalizeKeyPoints(value: unknown): KeyPoint[] {
+  const seen = new Set<string>();
+  return list(value)
+    .map((point) => ({ text: str(point.text), passage_id: nullableStr(point.passage_id) }))
+    .filter((point) => point.text && !seen.has(point.text) && seen.add(point.text))
+    .slice(0, MAX_KEY_POINTS);
+}
+
+/** 표로 정리: 칸 수를 열 수에 맞추고(모자라면 "-"), 너무 큰 표는 자릅니다 */
+export function normalizeTables(value: unknown): SummaryTable[] {
+  const cell = (item: unknown) => (typeof item === 'number' ? String(item) : str(item)) || '-';
+  return list(value)
+    .map((table) => {
+      const columns = (Array.isArray(table.columns) ? table.columns : []).map(cell).slice(0, MAX_TABLE_COLUMNS);
+      const rows = (Array.isArray(table.rows) ? table.rows : [])
+        .filter(Array.isArray)
+        .map((row: unknown[]) => columns.map((_, index) => cell(row[index])))
+        .filter((row) => row.some((item) => item !== '-'))
+        .slice(0, MAX_TABLE_ROWS);
+      return {
+        title: str(table.title) || '표',
+        columns,
+        rows,
+        note: str(table.note),
+        passage_id: nullableStr(table.passage_id),
+      };
+    })
+    .filter((table) => table.columns.length >= 2 && table.rows.length > 0)
+    .slice(0, MAX_TABLES);
+}
 const MAX_CANDIDATES = 4;
 /**
  * shared/schemas/result.ts 의 CONFIDENCE_THRESHOLD와 같은 값으로 맞춥니다.
@@ -136,6 +174,8 @@ export function normalizeResult(raw: unknown): ModelResult {
     confidence: clampedConfidence,
     candidates,
     summary,
+    key_points: normalizeKeyPoints(raw.key_points),
+    tables: normalizeTables(raw.tables),
     keywords,
     tasks,
     terms,
