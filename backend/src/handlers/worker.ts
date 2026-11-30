@@ -22,6 +22,10 @@ const modelConfig: ModelConfig = {
 async function toAnalyzeRequest(request: JobRequest): Promise<AnalyzeRequest> {
   const hint = request.docTypeHint ? { docTypeHint: request.docTypeHint } : {};
   if (request.kind === 'text') return { kind: 'text', text: request.text, ...hint };
+  if (request.kind === 'pdf') {
+    const images = await takeImages(env('UPLOAD_BUCKET'), request.uploadId, request.count);
+    return { kind: 'pdf', text: request.text, images, pages: request.pages, ...hint };
+  }
   // 사진은 읽은 직후 S3에서 지웁니다(성공·실패 모두).
   const images = await takeImages(env('UPLOAD_BUCKET'), request.uploadId, request.count);
   return { kind: 'images', images, ...hint };

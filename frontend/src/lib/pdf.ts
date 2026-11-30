@@ -1,27 +1,36 @@
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
-import { isTextless, layoutLines, type TextPiece } from './pdfLayout';
+import {
+  isTablePage,
+  isTextless,
+  layoutLines,
+  layoutParagraphs,
+  type Line,
+  type LocatedParagraph,
+  type TextPiece,
+} from './pdfLayout';
 
 /**
  * PDF를 서버에 보낼 모양으로 바꿉니다 (브라우저 안에서, PDF.js로).
  *
- * 서버는 "글" 아니면 "사진"만 받습니다. 그래서 PDF를 열어 보고 둘 중 맞는 쪽으로 바꿉니다.
+ * | PDF | 보내는 모양 |
+ * | --- | --- |
+ * | 글자가 있는 PDF | **PDF 글자(원문) + 표가 있는 쪽만 그림(참고용)**. AI는 옮겨 적지 않고 풀이만 씀 |
+ * | 스캔한 PDF (10쪽 이하) | 쪽마다 그림. AI가 옮겨 적음 |
+ * | 스캔한 PDF (10쪽 넘음) | 받지 않고 나눠 맡기도록 안내 |
  *
- * | PDF | 보내는 모양 | 이유 |
- * | --- | --- | --- |
- * | 10쪽 이하 (대부분의 공문·안내문) | 쪽마다 그림 | 합쳐진 칸이 있는 표, 결재란, 스캔본처럼 글자만 꺼내면 깨지는 모양을 AI가 눈으로 봄. 원본 칸에 위치 표시도 됨 |
- * | 10쪽 넘음, 글자가 있음 | 글 (표는 " | "로 칸 구분) | 그림으로는 장수 한도를 넘음. 글자 조각의 위치로 줄·칸을 맞춰 보냄 |
- * | 10쪽 넘음, 스캔본 | 받지 않음 | 나눠서 맡기도록 안내 |
- *
- * 처음에는 글자가 있는 PDF를 모두 글로 보냈습니다. 그런데 실제 공문(학자금 지원구간 개편 안내)에서
- * 여러 칸에 걸친 금액·구간이 글로 바꾸면서 흩어져 AI가 표를 제대로 해석하지 못해, 10쪽 이하는 그림으로 바꿨습니다.
+ * 왜 글자 + 그림인가 (2026-11-30, 쪽마다 그림으로만 보내던 방식에서 바꿈)
+ * - 그림만 보내면 AI가 모든 글을 옮겨 적어야 해서 출력(입력보다 5배 비쌈)과 시간이 쪽마다 늘고,
+ *   10쪽이면 응답 제한 시간(180초)을 넘길 수 있습니다. 옮겨 적다 숫자를 잘못 읽을 수도 있습니다.
+ * - 글자만 보내면 여러 칸에 걸친 표(예: 1~3구간에 걸친 600)가 흩어져 AI가 표를 잘못 해석합니다.
+ * - 그래서 원문은 정확한 PDF 글자로, 표 모양은 그 쪽 그림으로 보여줍니다. 늘어나는 것은 싼 입력(표 쪽당 약 1,600토큰)뿐입니다.
  *
  * PDF.js는 크기가 커서(약 1MB) PDF를 고를 때만 불러옵니다.
  */
 
-/** 사진으로 보낼 수 있는 최대 쪽 수 (서버의 사진 장수 한도와 같음) */
+/** 그림으로 보낼 수 있는 최대 쪽 수 (서버의 사진 장수 한도와 같음) */
 export const MAX_PDF_IMAGE_PAGES = 10;
-/** AI에게 보낼 그림의 긴 변 크기. 사진 올리기와 같은 기준입니다 */
-const RENDER_LONG_EDGE = 2000;
+/** AI에게 보낼 그림의 긴 변 크기. Claude는 이보다 큰 그림을 줄여서 읽으므로 더 크게 보내도 이득이 없습니다 */
+const RENDER_LONG_EDGE = 1568;
 /** 결과 화면 원본 칸에 보여줄 그림의 긴 변 크기 */
 const PREVIEW_LONG_EDGE = 1600;
 /** 원본 칸에 그릴 최대 쪽 수. 너무 긴 문서는 앞부분만 보여줍니다 */
@@ -29,7 +38,20 @@ export const MAX_PREVIEW_PAGES = 30;
 const JPEG_QUALITY = 0.85;
 
 export type PreparedPdf =
-  | { kind: 'text'; text: string; pages: number; skippedPages: number }
+  | {
+      kind: 'text';
+      /** 문단마다 빈 줄로 나눈 PDF 글 */
+      text: string;
+      pages: number;
+      /** 글자가 없어 건너뛴 쪽 수 */
+      skippedPages: number;
+      /** 표가 있는 쪽의 그림 (참고용) */
+      figures: File[];
+      /** figures 각각이 몇 쪽인지 (1부터) */
+      figurePages: number[];
+      /** 문단별 위치. 결과가 오면 원문 구간에 붙여 원본 칸에 위치를 표시합니다 */
+      paragraphs: LocatedParagraph[];
+    }
   | { kind: 'images'; files: File[]; pages: number };
 
 export class PdfError extends Error {}
@@ -57,15 +79,18 @@ async function openPdf(file: File): Promise<PDFDocumentProxy> {
   }
 }
 
-async function pageLines(page: PDFPageProxy): Promise<string[]> {
+async function pageLayout(page: PDFPageProxy): Promise<{ lines: Line[]; height: number }> {
+  const viewport = page.getViewport({ scale: 1 });
   const content = await page.getTextContent();
   const pieces: TextPiece[] = [];
   for (const item of content.items) {
     if (!('str' in item)) continue;
     const [a, b, , , x, y] = item.transform as number[];
-    pieces.push({ str: item.str, x, y, width: item.width, size: Math.hypot(a, b) || item.height });
+    // PDF 좌표(아래가 0)를 화면 좌표(위가 0)로 바꿉니다. 회전된 쪽도 맞춰 줍니다.
+    const [left, baseline] = viewport.convertToViewportPoint(x, y);
+    pieces.push({ str: item.str, x: left, baseline, width: item.width, size: Math.hypot(a, b) || item.height });
   }
-  return layoutLines(pieces);
+  return { lines: layoutLines(pieces), height: viewport.height };
 }
 
 async function renderPage(page: PDFPageProxy, name: string, longEdge = RENDER_LONG_EDGE): Promise<File> {
@@ -97,29 +122,50 @@ export async function preparePdf(file: File): Promise<PreparedPdf> {
   const pdf = await openPdf(file);
   try {
     const pageCount = pdf.numPages;
-
-    if (pageCount <= MAX_PDF_IMAGE_PAGES) {
-      const files: File[] = [];
-      for (let index = 0; index < pageCount; index += 1) {
-        files.push(await renderPage(await pdf.getPage(index + 1), pageFileName(file, index)));
-      }
-      return { kind: 'images', files, pages: pageCount };
-    }
-
-    const lines: string[][] = [];
+    const layouts: { lines: Line[]; height: number }[] = [];
     for (let number = 1; number <= pageCount; number += 1) {
-      lines.push(await pageLines(await pdf.getPage(number)));
+      layouts.push(await pageLayout(await pdf.getPage(number)));
     }
-    const textless = lines.filter(isTextless).length;
-    if (textless * 2 >= pageCount) {
-      throw new PdfError(`스캔한 PDF는 ${MAX_PDF_IMAGE_PAGES}쪽까지 읽을 수 있어요. 필요한 쪽만 나눠서 맡겨 주세요.`);
+
+    const textless = layouts.filter((layout) => isTextless(layout.lines)).length;
+    if (textless > 0) {
+      // 스캔한 쪽이 있으면 꺼낼 글자가 없으므로 그림을 보고 옮겨 적게 합니다.
+      if (pageCount <= MAX_PDF_IMAGE_PAGES) {
+        const files: File[] = [];
+        for (let index = 0; index < pageCount; index += 1) {
+          files.push(await renderPage(await pdf.getPage(index + 1), pageFileName(file, index)));
+        }
+        return { kind: 'images', files, pages: pageCount };
+      }
+      if (textless * 2 >= pageCount) {
+        throw new PdfError(`스캔한 PDF는 ${MAX_PDF_IMAGE_PAGES}쪽까지 읽을 수 있어요. 필요한 쪽만 나눠서 맡겨 주세요.`);
+      }
+      // 긴 문서에 스캔한 쪽이 조금 섞인 경우: 글자가 있는 쪽만 읽습니다.
     }
-    // 긴 문서에 스캔한 쪽이 조금 섞인 경우: 글자가 있는 쪽만 읽습니다.
-    const text = lines
-      .filter((page) => !isTextless(page))
-      .map((page) => page.filter(Boolean).join('\n'))
-      .join('\n\n');
-    return { kind: 'text', text, pages: pageCount, skippedPages: textless };
+
+    const paragraphs: LocatedParagraph[] = [];
+    const figures: File[] = [];
+    const figurePages: number[] = [];
+    for (const [index, layout] of layouts.entries()) {
+      if (isTextless(layout.lines)) continue;
+      for (const paragraph of layoutParagraphs(layout.lines, layout.height)) {
+        paragraphs.push({ ...paragraph, page: index });
+      }
+      if (isTablePage(layout.lines) && figures.length < MAX_PDF_IMAGE_PAGES) {
+        figures.push(await renderPage(await pdf.getPage(index + 1), pageFileName(file, index)));
+        figurePages.push(index + 1);
+      }
+    }
+
+    return {
+      kind: 'text',
+      text: paragraphs.map((paragraph) => paragraph.text).join('\n\n'),
+      pages: pageCount,
+      skippedPages: textless,
+      figures,
+      figurePages,
+      paragraphs,
+    };
   } finally {
     await pdf.loadingTask.destroy();
   }

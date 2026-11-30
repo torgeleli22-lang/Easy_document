@@ -1,6 +1,7 @@
 import type { AnalysisResult } from '@shared/schemas/result';
 import type { AnalysisClient, AnalysisEvent, AnalysisInput, AnalyzeOptions } from './analysisClient';
 import { MAX_PDF_IMAGE_PAGES, PdfError, isPdfFile, preparePdf } from './pdf';
+import { locatePassages, type LocatedParagraph } from './pdfLayout';
 import { resizeImage } from './resizeImage';
 
 /**
@@ -128,6 +129,8 @@ export function createHttpAnalysisClient(baseUrl: string): AnalysisClient {
 
       try {
         let body: Record<string, unknown> | undefined;
+        /** PDF 글로 보낸 경우 문단별 위치. 결과가 오면 원문 구간에 붙입니다 */
+        let pdfParagraphs: LocatedParagraph[] | null = null;
 
         if (input.kind === 'text') {
           emit({ type: 'progress', stage: 'uploading', message: '문서를 받고 있어요' });
@@ -146,7 +149,18 @@ export function createHttpAnalysisClient(baseUrl: string): AnalysisClient {
               if (prepared.skippedPages > 0) {
                 console.info(`PDF ${prepared.pages}쪽 중 글자가 없는 ${prepared.skippedPages}쪽은 건너뜁니다`);
               }
-              body = { kind: 'text', text: prepared.text };
+              pdfParagraphs = prepared.paragraphs;
+              if (prepared.figures.length > 0) {
+                emit({
+                  type: 'progress',
+                  stage: 'uploading',
+                  message: `표가 있는 ${prepared.figures.length}쪽을 함께 올리고 있어요`,
+                });
+                const uploaded = await uploadImages(prepared.figures, signal);
+                body = { kind: 'pdf', text: prepared.text, ...uploaded, pages: prepared.figurePages };
+              } else {
+                body = { kind: 'text', text: prepared.text };
+              }
             } else {
               files = prepared.files;
             }
@@ -178,13 +192,18 @@ export function createHttpAnalysisClient(baseUrl: string): AnalysisClient {
 
         // 접수하고 번호(id)를 받은 뒤, 끝날 때까지 결과를 찾아갑니다.
         const { id } = await request<{ id: string }>('/analyses', signal, body);
-        const result = await waitForResult(id, signal, (status) =>
+        const received = await waitForResult(id, signal, (status) =>
           emit(
             status === 'queued'
               ? { type: 'progress', stage: 'classifying', message: '접수했어요. 차례를 기다리고 있어요' }
               : { type: 'progress', stage: 'analyzing', message: '내용을 읽고 쉬운 말로 풀고 있어요' },
           ),
         );
+
+        // PDF 글로 보냈으면 원문 구간에 PDF 속 위치를 붙여 원본 칸에 표시되게 합니다.
+        const result = pdfParagraphs
+          ? { ...received, passages: locatePassages(received.passages, pdfParagraphs) }
+          : received;
 
         emit({
           type: 'label',
