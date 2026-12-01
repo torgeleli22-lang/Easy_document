@@ -278,3 +278,147 @@
   flex-wrap: wrap;
   gap: var(--space-3);
 }
+
+/* ── 기다리는 동안 ───────────────────────────────────── */
+
+.waiting {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.waiting__preview {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+/* 종이 한 장처럼: 문서 첫 장을 작게, 넘치는 부분은 아래로 흐려지게 */
+.waiting__paper {
+  position: relative;
+  width: min(100%, 18rem);
+  height: 15rem;
+  overflow: hidden;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.waiting__paper img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+
+.waiting__text {
+  margin: 0;
+  padding: var(--space-4);
+  font-size: var(--font-size-xs);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.waiting__paper::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 3rem;
+  background: linear-gradient(to bottom, transparent, var(--color-surface));
+  pointer-events: none;
+}
+
+/* 위아래로 오가는 선: "지금 읽고 있어요" */
+.waiting__scan {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 3px;
+  background: var(--color-accent);
+  box-shadow: 0 0 12px 4px color-mix(in srgb, var(--color-accent) 35%, transparent);
+  animation: waiting-scan 2.4s ease-in-out infinite alternate;
+}
+
+@keyframes waiting-scan {
+  from {
+    top: 4%;
+  }
+  to {
+    top: 92%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .waiting__scan {
+    animation: none;
+    top: 50%;
+    opacity: 0.6;
+  }
+}
+
+.waiting__meter {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.waiting__times {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.waiting__bar {
+  height: 0.6rem;
+  overflow: hidden;
+  background: var(--color-navy-100);
+  border-radius: 999px;
+}
+
+.waiting__fill {
+  display: block;
+  height: 100%;
+  background: var(--color-navy-700);
+  border-radius: inherit;
+  transition: width 1s linear;
+}
+
+.waiting__slow {
+  padding: var(--space-3) var(--space-4);
+  color: var(--color-warning);
+  background: var(--color-warning-soft);
+  border-radius: var(--radius);
+}
+
+.waiting__tip {
+  padding: var(--space-4);
+  background: var(--color-accent-soft);
+  border-radius: var(--radius-lg);
+}
+
+.waiting__tip p {
+  margin-top: var(--space-1);
+  line-height: 1.6;
+  animation: waiting-tip 0.4s ease-out;
+}
+
+@keyframes waiting-tip {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .waiting__tip p {
+    animation: none;
+  }
+}

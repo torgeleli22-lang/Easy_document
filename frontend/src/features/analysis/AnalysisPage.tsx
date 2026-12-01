@@ -4,6 +4,7 @@ import { useAnalysis } from '@/state/AnalysisContext';
 import type { Stage } from '@/lib/analysisClient';
 import { withRo } from '@/lib/korean';
 import { DocTypeChooser } from './DocTypeChooser';
+import { WaitingPanel } from './WaitingPanel';
 import './analysis.css';
 
 /** 사용자에게 보여줄 점검 단계 (기획서 FR-18) */
@@ -16,11 +17,14 @@ const STEPS: { stage: Stage; label: string; detail: string }[] = [
 
 const stageOrder: Stage[] = ['uploading', 'classifying', 'analyzing', 'verifying', 'done'];
 
+/** 탭 제목. 다른 탭에 가 있어도 진행 상황과 완료를 알 수 있게 합니다 */
+const BASE_TITLE = document.title;
+
 /**
  * 점검 중 화면.
  *
- * 결과를 다 기다렸다가 한 번에 보여주지 않고, 만들어지는 대로 흘려보냅니다.
- * 사용자가 "멈춘 건가?" 하고 불안해하지 않게 하는 것이 목적입니다 (기획서 2장).
+ * 분석은 20초~2분 걸립니다. 기다리는 동안 문서 미리보기, 흐른 시간과 보통 걸리는 시간,
+ * 늦어질 때의 안내를 보여줘 사용자가 "멈춘 건가?" 하고 불안해하지 않게 합니다 (기획서 2장).
  */
 export function AnalysisPage() {
   const navigate = useNavigate();
@@ -35,9 +39,58 @@ export function AnalysisPage() {
     needsConfirmation,
     chooseDocType,
     keepDocType,
+    input,
+    reset,
   } = useAnalysis();
   // 사용자가 "다른 문서예요"를 눌러 종류를 고치려는 중인지
   const [choosing, setChoosing] = useState(false);
+
+  const waiting = started && !result && !error;
+
+  // 흐른 시간. 종류를 골라 다시 점검하면(접수 단계로 돌아가면) 처음부터 셉니다.
+  const [startedAt, setStartedAt] = useState(() => Date.now());
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (stage === 'uploading') setStartedAt(Date.now());
+  }, [stage]);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [waiting]);
+  const elapsed = Math.max(0, Math.round((now - startedAt) / 1000));
+
+  // 탭 제목: 기다리는 동안 "(0:42) 점검 중", 다른 탭에 있을 때 끝나면 "✓ 점검 완료"
+  useEffect(() => {
+    if (waiting) {
+      document.title = `(${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}) 점검 중 · ${BASE_TITLE}`;
+    }
+  }, [waiting, elapsed]);
+  useEffect(() => {
+    if (!result && !error) return;
+    if (!document.hidden) {
+      document.title = BASE_TITLE;
+      return;
+    }
+    document.title = `${error ? '⚠ 점검 실패' : '✓ 점검 완료'} · ${BASE_TITLE}`;
+    const restore = () => {
+      if (!document.hidden) document.title = BASE_TITLE;
+    };
+    document.addEventListener('visibilitychange', restore);
+    return () => document.removeEventListener('visibilitychange', restore);
+  }, [result, error]);
+  useEffect(
+    () => () => {
+      if (!document.hidden) document.title = BASE_TITLE;
+    },
+    [],
+  );
+
+  const handleCancel = () => {
+    reset();
+    document.title = BASE_TITLE;
+    navigate('/', { replace: true });
+  };
 
   // 새로고침 등으로 상태가 없으면 첫 화면으로 돌려보냅니다.
   useEffect(() => {
@@ -88,6 +141,8 @@ export function AnalysisPage() {
               {statusMessage}
             </p>
           </div>
+
+          {waiting && <WaitingPanel input={input} stage={stage} elapsed={elapsed} onCancel={handleCancel} />}
 
           {(needsConfirmation || choosing) && (
             <DocTypeChooser
