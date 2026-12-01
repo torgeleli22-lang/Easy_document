@@ -60,61 +60,6 @@
   color: var(--color-text-muted);
 }
 
-.archive__list {
-  display: grid;
-  gap: var(--space-3);
-}
-
-@media (min-width: 52rem) {
-  .archive__list {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-.archive-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  height: 100%;
-  padding: var(--space-5);
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
-  color: inherit;
-  text-decoration: none;
-}
-
-.archive-card:hover {
-  border-color: var(--color-navy-700);
-  box-shadow: var(--shadow);
-}
-
-.archive-card__head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-
-.archive-card__title {
-  font-size: var(--font-size-lg);
-  color: var(--color-navy-900);
-}
-
-.archive-card__meta,
-.archive-card__memo {
-  font-size: var(--font-size-sm);
-  color: var(--color-text-muted);
-}
-
-.archive-card__snippet {
-  padding: var(--space-2) var(--space-3);
-  border-left: 3px solid var(--color-seal);
-  background: var(--color-seal-soft);
-  font-size: var(--font-size-sm);
-}
-
 .archive__backup {
   display: flex;
   flex-direction: column;
@@ -284,34 +229,298 @@
   margin-bottom: var(--space-5);
 }
 
-.archive-item {
+/* ── 파일철 ─────────────────────────────────────────── */
+
+.folder-shelf {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+  gap: var(--space-6) var(--space-5);
+  margin: 0;
+  padding: var(--space-4) 0 0;
+  list-style: none;
+}
+
+.folder-slot {
+  min-width: 0;
+  animation: folder-in 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: var(--folder-delay, 0ms);
+}
+
+@keyframes folder-in {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.98);
+  }
+}
+
+/* 종류별 색: 그림 속 파일철처럼 밝은 파스텔 */
+.folder--sky {
+  --folder: #8fd3ee;
+  --folder-deep: #5bb8dd;
+}
+.folder--rose {
+  --folder: #f6b3c4;
+  --folder-deep: #e98aa4;
+}
+.folder--lemon {
+  --folder: #f6e27c;
+  --folder-deep: #e3c944;
+}
+.folder--lime {
+  --folder: #bfe38a;
+  --folder-deep: #98cc5a;
+}
+.folder--lilac {
+  --folder: #cdbff0;
+  --folder-deep: #a995e2;
+}
+
+.folder {
+  position: relative;
+  height: 100%;
+  min-height: 15rem;
+  perspective: 1200px;
+  isolation: isolate;
+}
+
+/* 철 뒤판: 표지가 열리면 보입니다 */
+.folder__back {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: var(--folder-deep);
+  border-radius: 6px 12px 12px 6px;
+  box-shadow: 0 10px 24px rgba(10, 37, 64, 0.12);
+}
+
+/* 안에 꽂힌 종이 */
+.folder__paper {
+  position: absolute;
+  inset: 0.6rem 0.9rem 0.6rem 1.6rem;
+  z-index: 1;
+  padding: var(--space-4) var(--space-3);
+  overflow: hidden;
+  font-size: var(--font-size-xs);
+  line-height: 1.7;
+  color: var(--color-text-muted);
+  background:
+    repeating-linear-gradient(to bottom, transparent 0 1.35rem, var(--color-border) 1.35rem calc(1.35rem + 1px)),
+    var(--color-surface);
+  border-radius: 3px;
+  box-shadow: 0 1px 3px rgba(10, 37, 64, 0.12);
+  transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* 표지 */
+.folder__cover {
+  position: relative;
+  z-index: 2;
   display: flex;
   flex-direction: column;
+  gap: var(--space-2);
+  height: 100%;
+  min-height: 15rem;
+  padding: var(--space-4) var(--space-4) var(--space-4) 2.6rem;
+  color: var(--color-text);
+  text-decoration: none;
+  background:
+    radial-gradient(circle at 1px 1px, rgba(255, 255, 255, 0.45) 1px, transparent 1.5px) 0 0 / 8px 8px,
+    var(--folder);
+  border-radius: 6px 12px 12px 6px;
+  box-shadow:
+    inset 0 -3px 0 rgba(0, 0, 0, 0.06),
+    0 8px 18px rgba(10, 37, 64, 0.14);
+  transform-origin: left center;
+  transition:
+    transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 0.35s;
+}
+
+/* 철의 등: 진한 띠와 철 구멍 */
+.folder__holes {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 1.7rem;
+  background:
+    radial-gradient(circle, var(--color-bg) 0 0.32rem, rgba(0, 0, 0, 0.12) 0.33rem 0.4rem, transparent 0.42rem) center 30% / 100% 2.2rem no-repeat,
+    radial-gradient(circle, var(--color-bg) 0 0.32rem, rgba(0, 0, 0, 0.12) 0.33rem 0.4rem, transparent 0.42rem) center 70% / 100% 2.2rem no-repeat,
+    linear-gradient(to right, rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.02) 80%, rgba(255, 255, 255, 0.35));
+  border-right: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 6px 0 0 6px;
+}
+
+/* 오른쪽 위로 튀어나온 색인 탭 */
+.folder__tab {
+  position: absolute;
+  top: 1.1rem;
+  right: -0.85rem;
+  padding: 0.35rem 0.45rem;
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  line-height: 1.1;
+  writing-mode: vertical-rl;
+  letter-spacing: 0.1em;
+  color: var(--color-navy-900);
+  background: var(--folder-deep);
+  border-radius: 0 6px 6px 0;
+  box-shadow: 2px 2px 4px rgba(10, 37, 64, 0.12);
+}
+
+/* 표지에 붙인 흰 라벨 칸 */
+.folder__label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: var(--space-2) var(--space-3);
+  background: rgba(255, 255, 255, 0.92);
+  border-radius: 4px;
+  box-shadow: 0 1px 2px rgba(10, 37, 64, 0.1);
+}
+
+.folder__label--title {
+  margin-top: var(--space-1);
+}
+
+.folder__title {
+  font-size: var(--font-size-base);
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--color-navy-900);
+  overflow-wrap: anywhere;
+}
+
+.folder__doctype,
+.folder__label--meta {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+}
+
+.folder__badges {
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--space-1);
 }
 
-.archive-item__pick {
+.folder__snippet {
+  font-size: var(--font-size-xs);
+  border-left: 3px solid var(--color-seal);
+}
+
+.folder__keywords {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  margin-top: auto;
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  color: rgba(10, 37, 64, 0.7);
+}
+
+/* 가리키면: 철이 살짝 들리고 종이가 고개를 내밉니다 */
+.folder:hover .folder__cover,
+.folder:focus-within .folder__cover {
+  transform: translateY(-6px) rotate(-0.6deg);
+  box-shadow:
+    inset 0 -3px 0 rgba(0, 0, 0, 0.06),
+    0 16px 28px rgba(10, 37, 64, 0.2);
+}
+
+.folder:hover .folder__paper,
+.folder:focus-within .folder__paper,
+.folder.is-picked .folder__paper {
+  transform: translateY(-1.6rem) rotate(1.5deg);
+}
+
+.folder__cover:focus-visible {
+  outline: 3px solid var(--color-navy-700);
+  outline-offset: 3px;
+}
+
+/* 누르면: 표지가 왼쪽 등을 축으로 열립니다 */
+.folder.is-opening .folder__cover {
+  transform: rotateY(-78deg);
+  box-shadow: none;
+  transition-duration: 0.42s;
+}
+
+.folder.is-opening .folder__paper {
+  transform: translateY(-0.4rem) scale(1.02);
+}
+
+/* 질문에 포함: 철 위에 꽂는 클립 */
+.folder__clip {
+  position: absolute;
+  top: -0.9rem;
+  left: 2.4rem;
+  z-index: 3;
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
-  min-height: var(--touch-target);
-  font-size: var(--font-size-sm);
+  gap: 0.35rem;
+  min-height: 2rem;
+  padding: 0.2rem 0.7rem 0.2rem 0.5rem;
+  font: inherit;
+  font-size: var(--font-size-xs);
   font-weight: 700;
   color: var(--color-text-muted);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-strong);
+  border-radius: 999px;
+  box-shadow: 0 2px 6px rgba(10, 37, 64, 0.12);
   cursor: pointer;
+  transition:
+    transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1),
+    background 0.2s,
+    color 0.2s;
 }
 
-.archive-item__pick input {
-  width: 1.25rem;
-  height: 1.25rem;
-  accent-color: var(--color-navy-700);
+.folder__clip:hover {
+  transform: translateY(-2px);
 }
 
-.archive-item--picked .archive-card {
+.folder__clip-icon {
+  width: 0.55rem;
+  height: 1rem;
+  border: 2px solid currentColor;
+  border-radius: 999px;
+}
+
+.folder.is-picked .folder__clip {
+  color: var(--color-text-on-dark);
+  background: var(--color-navy-700);
   border-color: var(--color-navy-700);
-  box-shadow: 0 0 0 2px var(--color-navy-100);
+  animation: folder-clip 0.35s cubic-bezier(0.3, 1.6, 0.5, 1);
 }
 
-.archive-item .archive-card {
-  flex: 1 1 auto;
+@keyframes folder-clip {
+  from {
+    transform: translateY(-10px) scale(0.9);
+  }
+}
+
+.folder.is-picked .folder__cover {
+  box-shadow:
+    inset 0 -3px 0 rgba(0, 0, 0, 0.06),
+    0 0 0 3px var(--color-navy-700),
+    0 12px 24px rgba(10, 37, 64, 0.2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .folder-slot,
+  .folder.is-picked .folder__clip {
+    animation: none;
+  }
+
+  .folder__cover,
+  .folder__paper,
+  .folder__clip {
+    transition: none;
+  }
+
+  .folder:hover .folder__cover,
+  .folder:focus-within .folder__cover,
+  .folder:hover .folder__paper,
+  .folder:focus-within .folder__paper,
+  .folder.is-picked .folder__paper {
+    transform: none;
+  }
 }
