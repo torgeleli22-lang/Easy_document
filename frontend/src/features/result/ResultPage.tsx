@@ -6,6 +6,8 @@ import { ReportSection } from './ReportSection';
 import { SummaryCard } from './cards/SummaryCard';
 import { KeyPointsCard } from './cards/KeyPointsCard';
 import { SummaryTablesCard } from './cards/SummaryTablesCard';
+import { AskPanel } from './AskPanel';
+import { ReplyPanel } from './ReplyPanel';
 import { TasksCard } from './cards/TasksCard';
 import { TermsCard } from './cards/TermsCard';
 import { WarningsCard } from './cards/WarningsCard';
@@ -17,7 +19,6 @@ import { useActivePassage } from './useActivePassage';
 import { buildShareText } from './shareText';
 import { downloadResultDocx } from './exportDocx';
 import { SavePanel } from './SavePanel';
-import { downloadIcs } from '@/lib/ics';
 import { isMockMode } from '@/lib/client';
 import './result.css';
 
@@ -62,7 +63,7 @@ function groupByPassage(result: AnalysisResult) {
  */
 export function ResultPage() {
   const navigate = useNavigate();
-  const { started, input, result, reset } = useAnalysis();
+  const { started, input, result, reset, questions, addAnsweredQuestion } = useAnalysis();
   const [copied, setCopied] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState(false);
@@ -125,31 +126,18 @@ export function ResultPage() {
     }
   };
 
-  const datedTasks = result.tasks.filter((task) => task.deadline);
-
-  const handleCalendar = () => {
-    downloadIcs(
-      datedTasks.map((task, index) => ({
-        uid: `${result.doc_type}-${task.deadline}-${index}`,
-        date: task.deadline!,
-        title: task.action,
-        description: [
-          `${result.doc_type}`,
-          task.if_missed,
-          task.evidence && `근거: ${task.evidence}`,
-        ]
-          .filter(Boolean)
-          .join('\n'),
-      })),
-      `${result.doc_type} 기한.ics`,
-    );
-  };
-
   const handleFinish = () => {
     reset();
     navigate('/', { replace: true });
   };
 
+  const askContext = {
+    docType: result.doc_type,
+    documents: [],
+    passages: result.passages,
+    tables: result.tables ?? [],
+    suggestions: result.suggested_questions ?? [],
+  };
   const keyPoints = result.key_points ?? [];
   const tables = result.tables ?? [];
   const highWarnings = result.warnings.filter((warning) => warning.level === 'high').length;
@@ -205,11 +193,6 @@ export function ResultPage() {
           >
             보관함에 저장
           </button>
-          {datedTasks.length > 0 && (
-            <button type="button" className="button button--secondary" onClick={handleCalendar}>
-              휴대폰 달력에 추가
-            </button>
-          )}
           <button
             type="button"
             className="button button--secondary"
@@ -222,7 +205,7 @@ export function ResultPage() {
             가족에게 보내기
           </button>
           <p className="result-actions__hint">
-            보관하면 기한이 일정에 모이고 나중에 다시 찾아볼 수 있어요. 워드 파일에는 원본과 설명이
+            보관하면 나중에 낱말 하나로 다시 찾아볼 수 있어요. 워드 파일에는 원본과 설명이
             함께 담기고, 가족에게는 요약만 전달됩니다.
           </p>
           {downloadError && (
@@ -252,6 +235,15 @@ export function ResultPage() {
           <ReportSection number={nextNumber()} title="요약">
             <SummaryCard summary={result.summary} />
             {keyPoints.length > 0 && <KeyPointsCard points={keyPoints} onSelect={handleSelect} />}
+          </ReportSection>
+
+          <ReportSection number={nextNumber()} title="문서에 질문하기">
+            <AskPanel
+              context={askContext}
+              turns={questions}
+              onAnswered={addAnsweredQuestion}
+              onSelect={handleSelect}
+            />
           </ReportSection>
 
           {tables.length > 0 && (
@@ -297,6 +289,13 @@ export function ResultPage() {
               {general.terms.length > 0 && <TermsCard terms={general.terms} />}
             </ReportSection>
           )}
+
+          <ReportSection number={nextNumber()} title="전달·회신 글 만들기">
+            <p className="note">
+              이 문서 내용을 교수님·학생·기관에 알리거나 회신할 글의 초안을 만들어요. 받는 사람과 형식을 고르세요.
+            </p>
+            <ReplyPanel result={result} />
+          </ReportSection>
 
           <ReportSection number={nextNumber()} title="알아두실 점">
             <DisclaimerCard

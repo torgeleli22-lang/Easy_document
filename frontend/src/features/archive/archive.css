@@ -240,3 +240,78 @@
   align-self: flex-start;
   padding-left: 0;
 }
+
+/* ── 해야 할 일 (문서에 적힌 할 일과 기한, 읽기 전용) ── */
+
+.deadline-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.deadline {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+}
+
+.deadline__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.deadline__action {
+  font-weight: 700;
+  line-height: var(--line-height-tight);
+}
+
+.deadline__meta {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+}
+
+/* ── 여러 문서에 질문하기 ─────────────────────────────── */
+
+.multi-ask {
+  margin-bottom: var(--space-5);
+}
+
+.archive-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.archive-item__pick {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--touch-target);
+  font-size: var(--font-size-sm);
+  font-weight: 700;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.archive-item__pick input {
+  width: 1.25rem;
+  height: 1.25rem;
+  accent-color: var(--color-navy-700);
+}
+
+.archive-item--picked .archive-card {
+  border-color: var(--color-navy-700);
+  box-shadow: 0 0 0 2px var(--color-navy-100);
+}
+
+.archive-item .archive-card {
+  flex: 1 1 auto;
+}

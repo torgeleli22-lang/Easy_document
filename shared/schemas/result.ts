@@ -140,6 +140,8 @@ export interface AnalysisResult {
   key_points?: KeyPoint[];
   /** 표로 정리. 문서에 표가 없으면 빈 배열. 예전 결과에는 없을 수 있습니다 */
   tables?: SummaryTable[];
+  /** 이 문서에 대해 사용자가 물어볼 만한 질문 2~3개. "문서에 질문하기"의 예시로 보여줍니다 */
+  suggested_questions?: string[];
   /**
    * 나중에 보관함에서 찾을 때 쓸 핵심어 3~8개 (기관명, 제도명, 대상 등).
    * 일정 화면에서도 기한 옆에 붙여 무슨 일인지 바로 알아보게 합니다.
@@ -163,4 +165,34 @@ export interface AnalysisResult {
   needs_expert: boolean;
   /** "이 서비스는 계약서·공문 분석에 특화되어 있어요" 안내를 띄울지 */
   specialization_hint: boolean;
+}
+
+// ── 문서에 질문하기 · 회신 초안 ─────────────────────────
+
+/** 답의 근거. 원문 구간 id와 그 구간에서 그대로 옮긴 구절 */
+export interface Citation {
+  passage_id: string;
+  quote: string;
+}
+
+/** 문서에 한 질문의 답 */
+export interface QuestionAnswer {
+  /** 문서에서 답을 찾았는지. false면 "문서에 적혀 있지 않아요"와 함께 이유를 답합니다 */
+  found: boolean;
+  answer: string;
+  /** 원문과 대조해 확인된 근거만 남깁니다 */
+  citations: Citation[];
+  /** 이어서 물어볼 만한 질문 (0~3개) */
+  follow_ups: string[];
+}
+
+/** 회신·전달 글을 받을 사람 */
+export type ReplyAudience = 'professor' | 'colleague' | 'student' | 'external';
+/** 회신·전달 글의 형식 */
+export type ReplyFormat = 'email' | 'message' | 'official';
+
+export interface ReplyDraft {
+  /** 제목. 문자 형식이면 빈 문자열 */
+  subject: string;
+  body: string;
 }

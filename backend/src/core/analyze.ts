@@ -116,7 +116,7 @@ async function callModel(
 }
 
 /** 모델이 정책상 답을 거절한 경우 (Converse는 content_filtered, 모델에 따라 refusal) */
-function isRefusal(reply: ClaudeReply): boolean {
+export function isRefusal(reply: ClaudeReply): boolean {
   return reply.stopReason === 'refusal' || reply.stopReason === 'content_filtered';
 }
 
@@ -134,14 +134,19 @@ async function callWithFallback(
     console.warn('model refused, retrying with fallback', { model: config.model, stopReason: message.stopReason });
     return await callModel(config, config.fallbackModel, tool, content);
   } catch (error) {
-    if (error instanceof AnalysisError || !(error instanceof Error)) throw error;
-    // 권한(AccessDeniedException)·모델 ID(ValidationException) 문제도 여기 로그로 남습니다.
-    console.error('bedrock error', { name: error.name, message: error.message });
-    if (BUSY_ERRORS.has(error.name)) {
-      throw new AnalysisError('upstream', '지금 사용하는 분이 많아요. 잠시 뒤에 다시 시도해 주세요.');
-    }
-    throw new AnalysisError('upstream', 'AI 연결에 문제가 생겼어요. 잠시 뒤에 다시 시도해 주세요.');
+    throw toAnalysisError(error);
   }
+}
+
+/** Bedrock 호출 오류를 화면에 보여줄 오류로 바꿉니다 (분석·질문·회신 공통) */
+export function toAnalysisError(error: unknown): unknown {
+  if (error instanceof AnalysisError || !(error instanceof Error)) return error;
+  // 권한(AccessDeniedException)·모델 ID(ValidationException) 문제도 여기 로그로 남습니다.
+  console.error('bedrock error', { name: error.name, message: error.message });
+  if (BUSY_ERRORS.has(error.name)) {
+    return new AnalysisError('upstream', '지금 사용하는 분이 많아요. 잠시 뒤에 다시 시도해 주세요.');
+  }
+  return new AnalysisError('upstream', 'AI 연결에 문제가 생겼어요. 잠시 뒤에 다시 시도해 주세요.');
 }
 
 function toolInput(reply: ClaudeReply): unknown {

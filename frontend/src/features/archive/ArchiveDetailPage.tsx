@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
+  addQuestion,
+  askPassagesOf,
   deleteDocument,
   getDocument,
   markViewed,
-  setTaskDone,
+  sourcePassageId,
   updateDocument,
   useArchive,
   type SavedDocument,
 } from '@/lib/archive';
 import { maskText } from '@shared/pii';
 import { formatAgo, formatDate, formatDday, toIso } from '@/lib/date';
-import { downloadIcs } from '@/lib/ics';
+import { AskPanel } from '@/features/result/AskPanel';
 import { KeyPointsCard } from '@/features/result/cards/KeyPointsCard';
 import { SummaryTablesCard } from '@/features/result/cards/SummaryTablesCard';
 import { OriginalSection } from './OriginalSection';
@@ -31,9 +33,8 @@ export function ArchiveDetailPage() {
   const documents = useArchive();
   const [missing, setMissing] = useState(false);
   const [editing, setEditing] = useState(false);
-  // 일정 화면에서 "?p=구간" 으로 들어오면 그 부분을 원본에서 밝게 보여줍니다
-  const [searchParams] = useSearchParams();
-  const [activePassage, setActivePassage] = useState<string | null>(searchParams.get('p'));
+  // 할 일의 "원본에서 보기"를 누르면 그 부분을 원본에서 밝게 보여줍니다
+  const [activePassage, setActivePassage] = useState<string | null>(null);
   const originalRef = useRef<HTMLElement>(null);
 
   const showInOriginal = useCallback((passageId: string) => {
@@ -54,16 +55,18 @@ export function ArchiveDetailPage() {
   }, [id]);
 
   const doc = documents?.find((item) => item.id === id);
-  const hasOriginal = Boolean(doc?.original);
 
-  // 링크로 구간을 지정해 들어왔으면 원본 칸이 그려진 뒤 그 자리로 이동합니다
+  // 보관함의 "여러 문서에 질문하기"에서 근거의 "원본에서 보기"로 들어오면(?p=p5) 원본에서 그 부분을 보여줍니다.
+  const [searchParams] = useSearchParams();
   const deepLinked = useRef(false);
   useEffect(() => {
-    const target = searchParams.get('p');
-    if (deepLinked.current || !target || !hasOriginal) return;
+    const askId = searchParams.get('p');
+    if (deepLinked.current || !askId || !doc?.original) return;
+    const target = sourcePassageId(doc, askId);
+    if (!target) return;
     deepLinked.current = true;
     requestAnimationFrame(() => showInOriginal(target));
-  }, [hasOriginal, searchParams, showInOriginal]);
+  }, [doc, searchParams, showInOriginal]);
 
   if (missing) {
     return (
@@ -82,7 +85,6 @@ export function ArchiveDetailPage() {
   }
   if (!doc) return <div className="container section" aria-busy="true" />;
 
-  const datedOpen = doc.tasks.filter((task) => task.deadline && !task.done);
 
   const handleDelete = async () => {
     if (!window.confirm(`"${doc.title}"을(를) 보관함에서 지울까요? 되돌릴 수 없어요.`)) return;
@@ -140,6 +142,32 @@ export function ArchiveDetailPage() {
         </section>
       )}
 
+      <section className="card" aria-labelledby="ask-title">
+        <h2 className="card__title" id="ask-title">
+          문서에 질문하기
+        </h2>
+        <AskPanel
+          context={{
+            docType: doc.docType,
+            documents: [],
+            // 보관한(개인정보를 가린) 원문 구간으로 묻습니다.
+            passages: askPassagesOf(doc),
+            tables: doc.tables ?? [],
+            suggestions: [],
+          }}
+          turns={doc.questions ?? []}
+          onAnswered={(turn) => void addQuestion(doc.id, turn)}
+          onSelect={
+            doc.original && doc.sourcePassages
+              ? (askId) => {
+                  const target = sourcePassageId(doc, askId);
+                  if (target) showInOriginal(target);
+                }
+              : undefined
+          }
+        />
+      </section>
+
       {doc.tables && doc.tables.length > 0 && (
         <section className="card" aria-labelledby="tables-title">
           <h2 className="card__title" id="tables-title">
@@ -151,44 +179,14 @@ export function ArchiveDetailPage() {
 
       {doc.tasks.length > 0 && (
         <section className="card" aria-labelledby="tasks-title">
-          <div className="archive-detail__section-head">
-            <h2 className="card__title" id="tasks-title">
-              해야 할 일
-            </h2>
-            {datedOpen.length > 0 && (
-              <button
-                type="button"
-                className="button button--secondary"
-                onClick={() =>
-                  downloadIcs(
-                    datedOpen.map((task) => ({
-                      uid: task.id,
-                      date: task.deadline!,
-                      title: task.action,
-                      description: [doc.title, task.if_missed].filter(Boolean).join('\n'),
-                    })),
-                    `${doc.title} 기한.ics`,
-                  )
-                }
-              >
-                휴대폰 달력에 추가
-              </button>
-            )}
-          </div>
+          <h2 className="card__title" id="tasks-title">
+            해야 할 일
+          </h2>
           <ul className="deadline-list">
             {doc.tasks.map((task) => (
-              <li key={task.id} className={`deadline${task.done ? ' deadline--done' : ''}`}>
-                <input
-                  id={`detail-${task.id}`}
-                  type="checkbox"
-                  className="deadline__check"
-                  checked={task.done}
-                  onChange={(event) => void setTaskDone(doc.id, task.id, event.target.checked)}
-                />
+              <li key={task.id} className="deadline">
                 <div className="deadline__body">
-                  <label htmlFor={`detail-${task.id}`} className="deadline__action">
-                    {task.action}
-                  </label>
+                  <p className="deadline__action">{task.action}</p>
                   <p className="deadline__meta">
                     {task.deadline ? `${formatDate(task.deadline)}까지` : '날짜 확인 필요'}
                   </p>
@@ -203,7 +201,7 @@ export function ArchiveDetailPage() {
                     </button>
                   )}
                 </div>
-                {task.deadline && !task.done && (
+                {task.deadline && (
                   <span className="tag tag--neutral deadline__dday">
                     {formatDday(task.deadline)}
                   </span>

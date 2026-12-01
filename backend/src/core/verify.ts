@@ -12,7 +12,7 @@ import type { ModelResult } from './validate';
  */
 
 /** 공백·줄바꿈·따옴표 차이는 같은 글로 봅니다 */
-function normalize(text: string): string {
+export function normalize(text: string): string {
   return text
     .normalize('NFC')
     .replace(/[“”„‟"]/g, '"')

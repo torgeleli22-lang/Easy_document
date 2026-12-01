@@ -22,6 +22,11 @@ Parameters:
     Default: 100
     MinValue: 0
     Description: 하루(한국 시간)에 받을 수 있는 분석 수. 넘으면 거절합니다 (0이면 제한 없음)
+  DailyQuestionLimit:
+    Type: Number
+    Default: 300
+    MinValue: 0
+    Description: 하루 질문·회신 초안 상한 (분석과 따로 셈, 0이면 제한 없음)
   WorkerReservedConcurrency:
     Type: Number
     Default: 0
@@ -218,6 +223,7 @@ Resources:
         Variables:
           WORKER_FUNCTION_NAME: !Ref AnalysisWorkerFunction
           DAILY_ANALYSIS_LIMIT: !Ref DailyAnalysisLimit
+          DAILY_QUESTION_LIMIT: !Ref DailyQuestionLimit
       Policies:
         - Statement:
             - Effect: Allow

@@ -1,4 +1,13 @@
-import type { AnalysisResult, Category, DocTypeCandidate } from '@shared/schemas/result';
+import type {
+  AnalysisResult,
+  Category,
+  DocTypeCandidate,
+  QuestionAnswer,
+  ReplyAudience,
+  ReplyDraft,
+  ReplyFormat,
+  SummaryTable,
+} from '@shared/schemas/result';
 
 /**
  * 분석 클라이언트 인터페이스.
@@ -43,4 +52,53 @@ export interface AnalysisClient {
   ): Promise<void>;
   /** 사용자가 화면을 떠나거나 종료를 누르면 호출 */
   cancel(): void;
+}
+
+// ── 문서에 질문하기 · 회신 초안 ─────────────────────────
+
+/** 질문할 때 함께 보내는 문서 정보. 결과 화면은 분석 결과에서, 보관함은 보관한 문서에서 만듭니다 */
+export interface AskContext {
+  docType: string;
+  /**
+   * 여러 문서에 묻는 경우 문서 id(d1, d2 …)와 제목. 이때 구간 id는 "d2-p5"처럼 문서 id로 시작합니다.
+   * 문서 하나에 묻는 경우는 비웁니다.
+   */
+  documents: { id: string; title: string }[];
+  /** 원문 구간 (답의 근거가 가리키는 id). 답 아래에 이 글을 그대로 보여줍니다 */
+  passages: { id: string; text: string; order: number }[];
+  tables: SummaryTable[];
+  /** 처음에 보여줄 추천 질문 */
+  suggestions: string[];
+}
+
+/** 주고받은 질문 하나 */
+export interface QaTurn {
+  question: string;
+  answer: QuestionAnswer;
+  /** 물어본 시각 (ISO) */
+  askedAt: string;
+}
+
+export interface AskInput {
+  context: AskContext;
+  question: string;
+  /** 같은 문서에 대해 앞서 주고받은 질문과 답 전부 */
+  history: { question: string; answer: string }[];
+}
+
+export interface DraftInput {
+  result: AnalysisResult;
+  audience: ReplyAudience;
+  format: ReplyFormat;
+  /** 덧붙일 요청 (선택) */
+  note: string;
+}
+
+/**
+ * 분석이 끝난 뒤의 짧은 요청들. 서버는 문서를 저장하지 않으므로 화면이 결과를 함께 보냅니다.
+ * 실패하면 화면에 그대로 보여줄 쉬운 말 메시지를 담은 Error를 던집니다.
+ */
+export interface FollowUpClient {
+  ask(input: AskInput, signal: AbortSignal): Promise<QuestionAnswer>;
+  draftReply(input: DraftInput, signal: AbortSignal): Promise<ReplyDraft>;
 }

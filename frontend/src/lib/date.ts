@@ -40,18 +40,6 @@ export function toIso(date: Date): string {
   return `${date.getFullYear()}-${month}-${day}`;
 }
 
-/** 오늘 날짜 "YYYY-MM-DD" */
-export function todayIso(): string {
-  return toIso(new Date());
-}
-
-/** "11월 30일 (월)" — 일정 목록용 짧은 표기 */
-export function formatShortDate(isoDate: string): string {
-  const date = new Date(`${isoDate}T00:00:00`);
-  const weekday = ['일', '월', '화', '수', '목', '금', '토'][date.getDay()];
-  return `${date.getMonth() + 1}월 ${date.getDate()}일 (${weekday})`;
-}
-
 /** 저장 시각을 "오늘", "어제", "3일 전", "2026년 10월 5일"처럼 */
 export function formatAgo(isoDateTime: string, now: Date = new Date()): string {
   const days = -daysUntil(toIso(new Date(isoDateTime)), now);

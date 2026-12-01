@@ -106,18 +106,6 @@
   border-bottom-color: var(--color-seal-soft);
 }
 
-.site-nav__badge {
-  display: inline-grid;
-  place-items: center;
-  min-width: 1.5rem;
-  height: 1.5rem;
-  padding: 0 var(--space-1);
-  border-radius: 999px;
-  background: var(--color-danger);
-  color: #fff;
-  font-size: var(--font-size-xs);
-}
-
 /* ── 체험판 안내 ─────────────────────────────────────── */
 
 .trial-banner {

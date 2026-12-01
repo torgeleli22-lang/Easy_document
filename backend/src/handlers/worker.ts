@@ -1,13 +1,15 @@
 import { analyzeDocument, type AnalyzeRequest, type ModelConfig } from '../core/analyze';
+import { answerQuestion, draftReply } from '../core/ask';
 import { AnalysisError } from '../core/errors';
 import { BEDROCK_REGION, MODEL_ID } from '../core/bedrock';
-import { claimJob, finishJob } from '../core/jobs';
-import type { JobRequest } from '../core/requests';
+import { claimJob, finishJob, type JobOutcome } from '../core/jobs';
+import type { JobRequest, QuestionRequest, ReplyRequest } from '../core/requests';
 import { takeImages } from '../core/uploads';
 import { env } from '../http';
 
 /**
- * 분석 작업자 — 접수 Lambda가 비동기로 부르면 작업 하나를 Bedrock(Claude)으로 분석합니다.
+ * 분석 작업자 — 접수 Lambda가 비동기로 부르면 작업 하나를 Bedrock(Claude)으로 처리합니다.
+ * 문서 분석, 문서에 질문하기, 회신 초안 세 가지를 같은 작업 기록·조회 흐름으로 처리합니다.
  *
  * - 실패해도 다시 시도하지 않습니다(비동기 호출 설정에서 재시도 0회). 같은 문서를 두 번 분석해
  *   두 번 과금되는 일을 막고, 실패 사유는 작업 기록에 적어 화면에 보여줍니다.
@@ -19,7 +21,9 @@ const modelConfig: ModelConfig = {
   region: BEDROCK_REGION,
 };
 
-async function toAnalyzeRequest(request: JobRequest): Promise<AnalyzeRequest> {
+type AnalysisJobRequest = Exclude<JobRequest, QuestionRequest | ReplyRequest>;
+
+async function toAnalyzeRequest(request: AnalysisJobRequest): Promise<AnalyzeRequest> {
   const hint = request.docTypeHint ? { docTypeHint: request.docTypeHint } : {};
   if (request.kind === 'text') return { kind: 'text', text: request.text, ...hint };
   if (request.kind === 'pdf') {
@@ -42,8 +46,13 @@ export async function handler(event: { jobId: string; request: JobRequest }): Pr
 
   const startedAt = Date.now();
   try {
-    const result = await analyzeDocument(await toAnalyzeRequest(request), modelConfig);
-    await finishJob(table, jobId, Date.now(), { result });
+    const outcome: JobOutcome =
+      request.kind === 'question'
+        ? { answer: await answerQuestion(request, modelConfig) }
+        : request.kind === 'reply'
+          ? { draft: await draftReply(request, modelConfig) }
+          : { result: await analyzeDocument(await toAnalyzeRequest(request), modelConfig) };
+    await finishJob(table, jobId, Date.now(), outcome);
     console.info('job done', { jobId, kind: request.kind, ms: Date.now() - startedAt });
   } catch (error) {
     const failure =

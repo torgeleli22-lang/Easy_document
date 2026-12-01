@@ -9,7 +9,7 @@ import type {
   WarningLevel,
 } from '@shared/schemas/result';
 import { maskPersonalInfo } from '@shared/pii';
-import type { AnalysisInput } from './analysisClient';
+import type { AnalysisInput, QaTurn } from './analysisClient';
 import { daysUntil } from './date';
 import { resizeImage } from './resizeImage';
 
@@ -42,15 +42,13 @@ export interface SavedTask {
   deadline_kind: DeadlineKind;
   if_missed: string;
   evidence: string;
-  done: boolean;
-  doneAt: string | null;
   /** 이 할 일의 근거가 있는 원문 구간. 원본에서 그 부분을 밝게 보여줄 때 씁니다 */
   passageId?: string | null;
 }
 
 export interface SavedDocument {
   id: string;
-  /** 점검 결과를 저장한 것인지, 일정에서 직접 적은 것인지 */
+  /** 점검 결과를 저장한 것. ('manual'은 예전 일정 화면에서 직접 적은 항목으로, 읽기만 합니다) */
   source: 'analysis' | 'manual';
   /** 사용자가 고칠 수 있는 이름. 처음엔 문서 종류 */
   title: string;
@@ -72,6 +70,8 @@ export interface SavedDocument {
   warnings: { level: WarningLevel; text: string; source_kind: SourceKind }[];
   tasks: SavedTask[];
   fullText: string;
+  /** 이 문서에 대해 주고받은 질문과 답 (개인정보를 가려서). 질문하기 기능 전에 저장한 문서에는 없습니다 */
+  questions?: QaTurn[];
   /** 저장할 때 가린 항목 (예: ["전화번호"]) */
   maskedLabels: string[];
   /** 함께 보관한 원본. 보관하지 않았거나 지웠으면 없음 */
@@ -87,6 +87,8 @@ export interface SavedDocument {
 
 const DB_NAME = 'easy-document';
 const STORE = 'documents';
+/** 여러 문서(또는 보관함 전체)에 묻는 대화. 고른 문서 묶음마다 하나 */
+const CONVERSATIONS = 'conversations';
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
 /** IndexedDB를 못 쓰는 환경(일부 사생활 보호 모드)에서는 메모리에만 둡니다 */
@@ -96,9 +98,12 @@ function openDb(): Promise<IDBDatabase | null> {
   if (dbPromise) return dbPromise;
   dbPromise = new Promise((resolve) => {
     try {
-      const request = indexedDB.open(DB_NAME, 1);
+      // 2: 여러 문서에 묻는 대화 저장소 추가. 예전 판에서 올라와도 문서는 그대로 남습니다.
+      const request = indexedDB.open(DB_NAME, 2);
       request.onupgradeneeded = () => {
-        request.result.createObjectStore(STORE, { keyPath: 'id' });
+        const db = request.result;
+        if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'id' });
+        if (!db.objectStoreNames.contains(CONVERSATIONS)) db.createObjectStore(CONVERSATIONS, { keyPath: 'id' });
       };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => resolve(null);
@@ -114,6 +119,7 @@ function openDb(): Promise<IDBDatabase | null> {
 function run<T>(
   mode: IDBTransactionMode,
   work: (store: IDBObjectStore) => IDBRequest<T>,
+  storeName: string = STORE,
 ): Promise<T> {
   return openDb().then(
     (db) =>
@@ -122,7 +128,7 @@ function run<T>(
           reject(new Error('no-db'));
           return;
         }
-        const request = work(db.transaction(STORE, mode).objectStore(STORE));
+        const request = work(db.transaction(storeName, mode).objectStore(storeName));
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
       }),
@@ -183,15 +189,6 @@ export function markViewed(id: string) {
   return updateDocument(id, (doc) => ({ ...doc, viewedAt: new Date().toISOString() }));
 }
 
-export function setTaskDone(docId: string, taskId: string, done: boolean) {
-  return updateDocument(docId, (doc) => ({
-    ...doc,
-    tasks: doc.tasks.map((task) =>
-      task.id === taskId ? { ...task, done, doneAt: done ? new Date().toISOString() : null } : task,
-    ),
-  }));
-}
-
 /** 보관함 목록을 읽고, 바뀌면 다시 읽는 훅 */
 export function useArchive() {
   const [documents, setDocuments] = useState<SavedDocument[] | null>(null);
@@ -242,14 +239,120 @@ export async function originalFromInput(input: AnalysisInput): Promise<SavedOrig
   return { kind: 'files', files };
 }
 
-/** 원본만 지웁니다. 풀이와 일정은 남습니다 */
+/**
+ * 보관한 문서의 원문 구간을 질문용으로 (가린 글, id는 순서대로 p1, p2 …).
+ * 원본을 보관했으면 원본 위치와 이어진 구간(sourcePassages)이 같은 순서라서 sourcePassageId로 바꿀 수 있습니다.
+ */
+export function askPassagesOf(doc: SavedDocument): { id: string; text: string; order: number }[] {
+  return doc.passages.map((passage, index) => ({ id: `p${index + 1}`, text: passage.text, order: index + 1 }));
+}
+
+/** 질문용 구간 id(p3) → 원본 칸이 쓰는 구간 id. 원본을 보관하지 않았으면 null */
+export function sourcePassageId(doc: SavedDocument, askId: string): string | null {
+  const index = Number(askId.replace(/^.*p/, '')) - 1;
+  const ordered = [...(doc.sourcePassages ?? [])].sort((a, b) => a.order - b.order);
+  return ordered[index]?.id ?? null;
+}
+
+// ── 여러 문서에 묻는 대화 ────────────────────────────────
+
+export interface Conversation {
+  /** 고른 문서 묶음 (conversationKey) */
+  id: string;
+  docIds: string[];
+  turns: QaTurn[];
+  updatedAt: string;
+}
+
+const memoryConversations = new Map<string, Conversation>();
+
+/** 같은 문서들을 고르면 같은 대화가 이어지도록 묶음을 이름 짓습니다. 아무것도 고르지 않으면 보관함 전체 */
+export function conversationKey(docIds: string[]): string {
+  return docIds.length === 0 ? 'all' : `docs:${[...docIds].sort().join(',')}`;
+}
+
+export async function getConversation(id: string): Promise<Conversation | undefined> {
+  try {
+    return await run('readonly', (store) => store.get(id) as IDBRequest<Conversation | undefined>, CONVERSATIONS);
+  } catch {
+    return memoryConversations.get(id);
+  }
+}
+
+/** 대화에 질문 하나를 더합니다 (개인정보는 가려서) */
+export async function addConversationTurn(docIds: string[], turn: QaTurn): Promise<void> {
+  const id = conversationKey(docIds);
+  const current = await getConversation(id);
+  const next: Conversation = {
+    id,
+    docIds,
+    turns: [...(current?.turns ?? []), maskTurn(turn, (text) => maskPersonalInfo(text).text)],
+    updatedAt: new Date().toISOString(),
+  };
+  try {
+    await run('readwrite', (store) => store.put(next), CONVERSATIONS);
+  } catch {
+    memoryConversations.set(id, next);
+  }
+  notify();
+}
+
+/** 고른 문서 묶음의 대화를 읽고, 바뀌면 다시 읽는 훅 */
+export function useConversation(id: string): Conversation | null {
+  // 고른 문서를 바꾼 직후 이전 묶음의 대화가 잠깐 보이지 않도록, 읽어 온 묶음 id와 함께 둡니다.
+  const [loaded, setLoaded] = useState<{ id: string; value: Conversation | null } | null>(null);
+  const conversation = loaded?.id === id ? loaded.value : null;
+  useEffect(() => {
+    let alive = true;
+    const load = () => void getConversation(id).then((value) => alive && setLoaded({ id, value: value ?? null }));
+    load();
+    listeners.add(load);
+    return () => {
+      alive = false;
+      listeners.delete(load);
+    };
+  }, [id]);
+  return conversation;
+}
+
+/** 질문 내역에도 문서 속 개인정보가 옮겨 적힐 수 있어 다른 글 결과처럼 가립니다 */
+function maskTurn(turn: QaTurn, mask: (text: string) => string): QaTurn {
+  return {
+    question: mask(turn.question),
+    askedAt: turn.askedAt,
+    answer: {
+      ...turn.answer,
+      answer: mask(turn.answer.answer),
+      citations: turn.answer.citations.map((citation) => ({ ...citation, quote: mask(citation.quote) })),
+      follow_ups: turn.answer.follow_ups.map(mask),
+    },
+  };
+}
+
+/** 보관한 문서에 질문 하나를 더합니다 */
+export function addQuestion(docId: string, turn: QaTurn) {
+  const masked = new Set<string>();
+  const mask = (text: string) => {
+    const outcome = maskPersonalInfo(text);
+    outcome.masked.forEach((label) => masked.add(label));
+    return outcome.text;
+  };
+  const next = maskTurn(turn, mask);
+  return updateDocument(docId, (doc) => ({
+    ...doc,
+    questions: [...(doc.questions ?? []), next],
+    maskedLabels: [...new Set([...doc.maskedLabels, ...masked])],
+  }));
+}
+
+/** 원본만 지웁니다. 풀이는 남습니다 */
 export function removeOriginal(id: string) {
   return updateDocument(id, (doc) => ({ ...doc, original: null, sourcePassages: undefined }));
 }
 
 export function documentFromResult(
   result: AnalysisResult,
-  options: { title: string; memo: string; original?: SavedOriginal | null },
+  options: { title: string; memo: string; original?: SavedOriginal | null; questions?: QaTurn[] },
 ): SavedDocument {
   const masked = new Set<string>();
   const mask = (text: string) => {
@@ -295,57 +398,16 @@ export function documentFromResult(
       deadline_kind: task.deadline_kind,
       if_missed: mask(task.if_missed),
       evidence: mask(task.evidence),
-      done: false,
-      doneAt: null,
       passageId: task.passage_id,
     })),
     fullText: mask(result.full_text || result.passages.map((passage) => passage.text).join('\n\n')),
+    questions: (options.questions ?? []).map((turn) => maskTurn(turn, mask)),
     maskedLabels: [],
     original: options.original ?? null,
     sourcePassages: options.original ? result.passages : undefined,
   };
   doc.maskedLabels = [...masked];
   return doc;
-}
-
-/** 일정 화면에서 직접 적는 할 일 하나 */
-export function manualDocument(input: {
-  action: string;
-  deadline: string | null;
-  memo: string;
-}): SavedDocument {
-  const now = new Date().toISOString();
-  const mask = (text: string) => maskPersonalInfo(text).text;
-  const action = mask(input.action.trim());
-  return {
-    id: newId(),
-    source: 'manual',
-    title: action,
-    docType: '직접 추가한 일정',
-    category: 'unknown',
-    summary: '',
-    keywords: [],
-    memo: mask(input.memo),
-    savedAt: now,
-    viewedAt: now,
-    passages: [],
-    terms: [],
-    warnings: [],
-    tasks: [
-      {
-        id: newId(),
-        action,
-        deadline: input.deadline,
-        deadline_kind: input.deadline ? 'explicit' : 'unclear',
-        if_missed: '',
-        evidence: '',
-        done: false,
-        doneAt: null,
-      },
-    ],
-    fullText: '',
-    maskedLabels: [],
-  };
 }
 
 // ── 찾기 ────────────────────────────────────────────────
@@ -383,6 +445,7 @@ export function searchDocuments(
         doc.fullText,
         ...doc.tasks.map((task) => task.action),
         ...doc.terms.map((term) => `${term.original} ${term.easy}`),
+        ...(doc.questions ?? []).map((turn) => `${turn.question} ${turn.answer.answer}`),
       ]
         .join(' ')
         .toLowerCase();
@@ -411,21 +474,6 @@ export function excerpt(doc: SavedDocument, query: string, radius = 40): string 
   const start = Math.max(0, index - radius);
   const end = Math.min(haystack.length, index + word.length + radius);
   return `${start > 0 ? '…' : ''}${haystack.slice(start, end).replace(/\s+/g, ' ')}${end < haystack.length ? '…' : ''}`;
-}
-
-// ── 일정 ────────────────────────────────────────────────
-
-export interface ScheduleItem {
-  doc: SavedDocument;
-  task: SavedTask;
-}
-
-/** 보관함 전체에서 기한이 있는 할 일을 날짜순으로 */
-export function scheduleItems(docs: SavedDocument[]): ScheduleItem[] {
-  return docs
-    .flatMap((doc) => doc.tasks.map((task) => ({ doc, task })))
-    .filter((item) => item.task.deadline !== null)
-    .sort((a, b) => a.task.deadline!.localeCompare(b.task.deadline!));
 }
 
 // ── 백업 ────────────────────────────────────────────────
@@ -505,6 +553,18 @@ export async function importBackup(file: File): Promise<number> {
       memo: mask(doc.memo),
       keyPoints: Array.isArray(doc.keyPoints) ? doc.keyPoints.map((point) => mask(String(point))) : undefined,
       tables: Array.isArray(doc.tables) ? doc.tables : undefined,
+      // 다른 곳에서 만든 파일일 수 있으니 모양이 맞는 질문만 가려서 받습니다.
+      questions: Array.isArray(doc.questions)
+        ? doc.questions
+            .filter(
+              (turn) =>
+                typeof turn?.question === 'string' &&
+                typeof turn.answer?.answer === 'string' &&
+                Array.isArray(turn.answer.citations) &&
+                Array.isArray(turn.answer.follow_ups),
+            )
+            .map((turn) => maskTurn(turn, mask))
+        : undefined,
       original,
       sourcePassages: original ? doc.sourcePassages : undefined,
     });

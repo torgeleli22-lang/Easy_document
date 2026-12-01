@@ -3,7 +3,7 @@ import type { AnalysisResult } from '@shared/schemas/result';
 /**
  * 학과 공문 목업 — 조교가 자주 받는 "기한이 여러 개 걸린 안내문".
  *
- * 일정 화면이 살아 있는 모습을 보여주려고 기한을 오늘 기준으로 만듭니다.
+ * 기한이 실제처럼 보이도록 오늘 기준으로 만듭니다.
  * 실제 문서가 아니라 지어낸 가상 문서이고, 전화번호는 가려지는지 보여주려고 넣었습니다.
  */
 
@@ -66,6 +66,7 @@ export function buildDepartmentNotice(today: Date = new Date()) {
       { text: `조교 근무상황부는 ${official(logDue)}까지 교무처에 내야 해요. 안 내면 다음 학기 조교 배정에 반영될 수 있어요.`, passage_id: 'p4' },
       { text: '학과는 담당 교수님께 기한을 미리 알려 드려야 해요.', passage_id: 'p1' },
     ],
+    suggested_questions: ['성적 입력 마감은 몇 시까지야?', '마감 뒤에 성적을 고치려면 어떻게 해?', '근무상황부는 어디에 내?'],
     tables: [
       {
         title: '마감 일정 한눈에 보기',

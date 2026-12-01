@@ -239,6 +239,7 @@ cd ~/Easy_document/backend && npm ci && npm run package && ls dist/*.zip
 | uploads, worker | `UPLOAD_BUCKET` | `{접두사}easydoc-uploads` |
 | start-analysis | `WORKER_FUNCTION_NAME` | `{접두사}easydoc-analysis-worker` (분석 작업자 함수 이름) |
 | start-analysis | `DAILY_ANALYSIS_LIMIT` | `100` |
+| start-analysis | `DAILY_QUESTION_LIMIT` | `300` (문서에 질문하기·회신 초안 하루 상한. 비우면 300) |
 Bedrock 리전(`us-east-1`)과 모델(`us.anthropic.claude-sonnet-5-5`)은 **코드에 고정**되어 있어 환경 변수로 넣지 않습니다. 예전에 넣은 `MODEL_ID`·`BEDROCK_REGION`·`FALLBACK_MODEL_ID`가 남아 있어도 쓰이지 않습니다.
 
 `us.`는 **추론 프로필** 접두사로, 미국 리전들 중 여유 있는 곳에서 처리한다는 뜻입니다. 그래서 `BEDROCK_REGION`도 미국 리전(`us-east-1`)이어야 합니다. Lambda는 서울에 두고 Bedrock만 버지니아로 부르는 구성이라, 문서 내용이 분석하는 동안 미국 리전을 거칩니다(저장은 하지 않음).

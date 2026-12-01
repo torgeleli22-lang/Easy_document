@@ -6,7 +6,7 @@ import {
   PutCommand,
   UpdateCommand,
 } from '@aws-sdk/lib-dynamodb';
-import type { AnalysisResult } from '../../../shared/schemas/result';
+import type { AnalysisResult, QuestionAnswer, ReplyDraft } from '../../../shared/schemas/result';
 import { AnalysisError, type ErrorCode } from './errors';
 
 /**
@@ -36,13 +36,26 @@ export interface JobRecord {
   updatedAt: number;
   /** gzip으로 줄인 결과 JSON. DynamoDB 항목 한도(400KB)를 넉넉히 피하려고 압축합니다 */
   result?: Uint8Array;
+  /** 결과 종류. 없으면 분석 결과입니다 (질문·회신 기능 전에 만든 기록) */
+  resultType?: ResultType;
   error?: { code: ErrorCode; message: string };
 }
+
+export type ResultType = 'analysis' | 'answer' | 'draft';
+
+/** 작업이 끝났을 때 적는 내용 */
+export type JobOutcome =
+  | { result: AnalysisResult }
+  | { answer: QuestionAnswer }
+  | { draft: ReplyDraft }
+  | { error: { code: ErrorCode; message: string } };
 
 /** 화면에 돌려주는 모양 */
 export interface JobView {
   status: JobStatus;
   result?: AnalysisResult;
+  answer?: QuestionAnswer;
+  draft?: ReplyDraft;
   error?: { code: string; message: string };
 }
 
@@ -53,6 +66,10 @@ export function encodeResult(result: AnalysisResult): Uint8Array {
   const { full_text: _omit, ...rest } = result;
   return gzipSync(Buffer.from(JSON.stringify(rest), 'utf8'));
 }
+
+/** 질문 답·회신 초안은 그대로 압축합니다 */
+export const encodeJson = (value: unknown): Uint8Array => gzipSync(Buffer.from(JSON.stringify(value), 'utf8'));
+const decodeJson = <T>(data: Uint8Array): T => JSON.parse(gunzipSync(data).toString('utf8')) as T;
 
 export function decodeResult(data: Uint8Array): AnalysisResult {
   const parsed = JSON.parse(gunzipSync(data).toString('utf8')) as Omit<AnalysisResult, 'full_text'>;
@@ -71,7 +88,11 @@ export function toView(job: JobRecord, now: number): JobView {
       error: { code: 'timeout', message: '점검이 너무 오래 걸려 멈췄어요. 다시 시도해 주세요.' },
     };
   }
-  if (job.status === 'done' && job.result) return { status: 'done', result: decodeResult(job.result) };
+  if (job.status === 'done' && job.result) {
+    if (job.resultType === 'answer') return { status: 'done', answer: decodeJson<QuestionAnswer>(job.result) };
+    if (job.resultType === 'draft') return { status: 'done', draft: decodeJson<ReplyDraft>(job.result) };
+    return { status: 'done', result: decodeResult(job.result) };
+  }
   if (job.status === 'failed') {
     return {
       status: 'failed',
@@ -100,16 +121,22 @@ const jobKey = (id: string) => ({ PK: `JOB#${id}`, SK: 'JOB' });
 const ttlFrom = (now: number, seconds: number) => Math.floor(now / 1000) + seconds;
 
 /**
- * 오늘 분석 횟수를 하나 올립니다. 상한에 닿으면 올리지 않고 거절합니다.
+ * 오늘 횟수를 하나 올립니다. 상한에 닿으면 올리지 않고 거절합니다.
  * 요청 수 제한이 "순간"을 막는다면, 이건 "하루 총량"을 막아 요금 폭탄을 차단합니다.
+ * 분석(analyses)과 질문·회신(questions)은 비용이 달라 따로 셉니다.
  */
-export async function reserveDailySlot(table: string, limit: number, now: number): Promise<void> {
+export async function reserveDailySlot(
+  table: string,
+  limit: number,
+  now: number,
+  counter: 'analyses' | 'questions' = 'analyses',
+): Promise<void> {
   if (limit <= 0) return;
   try {
     await db().send(
       new UpdateCommand({
         TableName: table,
-        Key: { PK: `COUNTER#analyses#${seoulDate(now)}`, SK: 'COUNTER' },
+        Key: { PK: `COUNTER#${counter}#${seoulDate(now)}`, SK: 'COUNTER' },
         UpdateExpression: 'ADD #count :one SET #ttl = if_not_exists(#ttl, :ttl)',
         ConditionExpression: 'attribute_not_exists(#count) OR #count < :limit',
         ExpressionAttributeNames: { '#count': 'count', '#ttl': 'ttl' },
@@ -118,7 +145,12 @@ export async function reserveDailySlot(table: string, limit: number, now: number
     );
   } catch (error) {
     if (error instanceof Error && error.name === 'ConditionalCheckFailedException') {
-      throw new AnalysisError('daily_limit', '오늘 점검할 수 있는 횟수를 모두 썼어요. 내일 다시 이용해 주세요.');
+      throw new AnalysisError(
+        'daily_limit',
+        counter === 'questions'
+          ? '오늘 질문할 수 있는 횟수를 모두 썼어요. 내일 다시 이용해 주세요.'
+          : '오늘 점검할 수 있는 횟수를 모두 썼어요. 내일 다시 이용해 주세요.',
+      );
     }
     throw error;
   }
@@ -157,26 +189,32 @@ export async function claimJob(table: string, id: string, now: number): Promise<
   }
 }
 
-export async function finishJob(
-  table: string,
-  id: string,
-  now: number,
-  outcome: { result: AnalysisResult } | { error: { code: ErrorCode; message: string } },
-): Promise<void> {
-  const done = 'result' in outcome;
+export async function finishJob(table: string, id: string, now: number, outcome: JobOutcome): Promise<void> {
+  if ('error' in outcome) {
+    await db().send(
+      new UpdateCommand({
+        TableName: table,
+        Key: jobKey(id),
+        UpdateExpression: 'SET #status = :status, updatedAt = :now, #error = :error',
+        ExpressionAttributeNames: { '#status': 'status', '#error': 'error' },
+        ExpressionAttributeValues: { ':status': 'failed', ':now': now, ':error': outcome.error },
+      }),
+    );
+    return;
+  }
+  const [resultType, value]: [ResultType, Uint8Array] =
+    'result' in outcome
+      ? ['analysis', encodeResult(outcome.result)]
+      : 'answer' in outcome
+        ? ['answer', encodeJson(outcome.answer)]
+        : ['draft', encodeJson(outcome.draft)];
   await db().send(
     new UpdateCommand({
       TableName: table,
       Key: jobKey(id),
-      UpdateExpression: done
-        ? 'SET #status = :status, updatedAt = :now, #result = :value'
-        : 'SET #status = :status, updatedAt = :now, #error = :value',
-      ExpressionAttributeNames: { '#status': 'status', ...(done ? { '#result': 'result' } : { '#error': 'error' }) },
-      ExpressionAttributeValues: {
-        ':status': done ? 'done' : 'failed',
-        ':now': now,
-        ':value': done ? encodeResult(outcome.result) : outcome.error,
-      },
+      UpdateExpression: 'SET #status = :status, updatedAt = :now, #result = :value, resultType = :type',
+      ExpressionAttributeNames: { '#status': 'status', '#result': 'result' },
+      ExpressionAttributeValues: { ':status': 'done', ':now': now, ':value': value, ':type': resultType },
     }),
   );
 }
@@ -190,6 +228,7 @@ export async function getJob(table: string, id: string): Promise<JobRecord | nul
     createdAt: Number(Item.createdAt),
     updatedAt: Number(Item.updatedAt),
     result: Item.result as Uint8Array | undefined,
+    resultType: Item.resultType as ResultType | undefined,
     error: Item.error as JobRecord['error'],
   };
 }
