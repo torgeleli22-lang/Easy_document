@@ -50,11 +50,14 @@
   --color-safe-soft: #e8f3ee;
 
   /* ── 활자 ──────────────────────────────────────────────
-     본문은 고딕(가독성), 제목과 문서 이름은 명조(문서다움).
-     이 대비가 "웹앱"이 아니라 "서류를 다루는 곳"처럼 읽히게 합니다. */
-  --font-sans: 'Noto Sans KR', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo',
-    'Malgun Gothic', system-ui, sans-serif;
-  --font-serif: 'Noto Serif KR', 'Apple SD Gothic Neo', 'Batang', serif;
+     본문은 Pretendard, 영문 제목과 숫자 데이터는 Inter를 먼저 씁니다.
+     Inter에 없는 한글은 Pretendard로 이어지므로, 제목의 영문·숫자만 Inter로 보입니다.
+     제목은 굵게(700) 자간을 좁혀 단단하고 모던한 SaaS 느낌을 냅니다. */
+  --font-sans: 'Pretendard', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Malgun Gothic',
+    system-ui, sans-serif;
+  --font-display: 'Inter', 'Pretendard', sans-serif;
+  --letter-spacing-body: -0.02em;
+  --letter-spacing-heading: -0.03em;
 
   --font-size-xs: 0.875rem; /* 14px — 라벨, 메타 정보 */
   --font-size-sm: 1rem; /* 16px — 보조 설명 */
@@ -64,7 +67,7 @@
   --font-size-2xl: 2.125rem; /* 34px — 화면 제목 */
   --font-size-3xl: 2.75rem; /* 44px — 히어로 */
 
-  --line-height: 1.75;
+  --line-height: 1.6;
   --line-height-tight: 1.35;
 
   /* ── 간격 ─────────────────────────────────────────── */

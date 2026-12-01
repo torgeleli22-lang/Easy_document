@@ -145,7 +145,6 @@
 .archive-detail__text {
   margin: 0;
   white-space: pre-wrap;
-  font-family: var(--font-serif);
   font-size: var(--font-size-sm);
 }
 
@@ -391,6 +390,8 @@
 
 .folder__doctype,
 .folder__label--meta {
+  font-family: var(--font-display);
+  font-variant-numeric: tabular-nums;
   font-size: var(--font-size-xs);
   color: var(--color-text-muted);
 }
