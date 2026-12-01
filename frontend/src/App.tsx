@@ -1,14 +1,21 @@
-import { useEffect } from 'react';
-import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
-import { AnalysisProvider } from '@/state/AnalysisContext';
-import { SiteHeader } from '@/components/SiteHeader';
-import { SiteFooter } from '@/components/SiteFooter';
-import { TrialBanner } from '@/components/TrialBanner';
-import { CapturePage } from '@/features/capture/CapturePage';
-import { AnalysisPage } from '@/features/analysis/AnalysisPage';
-import { ResultPage } from '@/features/result/ResultPage';
-import { ArchivePage } from '@/features/archive/ArchivePage';
-import { ArchiveDetailPage } from '@/features/archive/ArchiveDetailPage';
+import { useEffect } from "react";
+import {
+  HashRouter,
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+} from "react-router-dom";
+import { AnalysisProvider } from "@/state/AnalysisContext";
+import { IntakeProvider } from "@/state/IntakeContext";
+import { SiteHeader } from "@/components/SiteHeader";
+import { SiteFooter } from "@/components/SiteFooter";
+import { TrialBanner } from "@/components/TrialBanner";
+import { IntakeModal } from "@/features/intake/IntakeModal";
+import { AnalysisPage } from "@/features/analysis/AnalysisPage";
+import { ResultPage } from "@/features/result/ResultPage";
+import { ArchiveOverview, Workspace } from "@/features/archive/ArchivePage";
+import { ArchiveDetailPage } from "@/features/archive/ArchiveDetailPage";
 
 /**
  * GitHub Pages는 정적 파일만 서빙해서 /result 같은 주소로 바로 들어오면 404가 납니다.
@@ -27,26 +34,35 @@ function ScrollToTop() {
 export function App() {
   return (
     <AnalysisProvider>
-      <HashRouter>
-        <ScrollToTop />
-        <div className="app">
-          <SiteHeader />
-          <div className="app__column">
-            <TrialBanner />
-            <main className="app__main">
-              <Routes>
-                <Route path="/" element={<CapturePage />} />
-                <Route path="/analysis" element={<AnalysisPage />} />
-                <Route path="/result" element={<ResultPage />} />
-                <Route path="/archive" element={<ArchivePage />} />
-                <Route path="/archive/:id" element={<ArchiveDetailPage />} />
-                <Route path="*" element={<Navigate to="/" replace />} />
-              </Routes>
-            </main>
-            <SiteFooter />
+      <IntakeProvider>
+        <HashRouter>
+          <ScrollToTop />
+          <div className="app">
+            <SiteHeader />
+            <div className="app__column">
+              <TrialBanner />
+              <main className="app__main">
+                <Routes>
+                  {/* 첫 화면은 보관함 업무 화면입니다. 문서는 "+ 문서 맡기" 등록 창으로 맡깁니다 */}
+                  <Route
+                    path="/"
+                    element={<Navigate to="/archive" replace />}
+                  />
+                  <Route path="/analysis" element={<AnalysisPage />} />
+                  <Route path="/result" element={<ResultPage />} />
+                  <Route path="/archive" element={<Workspace />}>
+                    <Route index element={<ArchiveOverview />} />
+                    <Route path=":id" element={<ArchiveDetailPage />} />
+                  </Route>
+                  <Route path="*" element={<Navigate to="/" replace />} />
+                </Routes>
+              </main>
+              <SiteFooter />
+            </div>
           </div>
-        </div>
-      </HashRouter>
+          <IntakeModal />
+        </HashRouter>
+      </IntakeProvider>
     </AnalysisProvider>
   );
 }

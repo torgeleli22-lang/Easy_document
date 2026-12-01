@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import type { AnalysisResult, ReplyAudience, ReplyFormat } from '@shared/schemas/result';
+import type { ReplyAudience, ReplyFormat } from '@shared/schemas/result';
+import type { ReplySource } from '@/lib/analysisClient';
 import { createFollowUpClient } from '@/lib/client';
 import './followUp.css';
 
@@ -22,7 +23,7 @@ const FORMATS: { value: ReplyFormat; label: string }[] = [
  * 문서를 받은 뒤 "정리해서 다시 알리는" 일을 줄입니다. 원문 대신 이미 만든 요약·핵심·할 일만 보내
  * 입력이 작고 빠릅니다. 초안은 고쳐 쓸 수 있게 입력 칸에 넣고, 복사해서 메일·메신저에 붙여 씁니다.
  */
-export function ReplyPanel({ result }: { result: AnalysisResult }) {
+export function ReplyPanel({ source }: { source: ReplySource }) {
   const client = useMemo(() => createFollowUpClient(), []);
   const [audience, setAudience] = useState<ReplyAudience>('professor');
   const [format, setFormat] = useState<ReplyFormat>('email');
@@ -42,7 +43,7 @@ export function ReplyPanel({ result }: { result: AnalysisResult }) {
     setCopied(false);
     controller.current = new AbortController();
     try {
-      const draft = await client.draftReply({ result, audience, format, note: note.trim() }, controller.current.signal);
+      const draft = await client.draftReply({ source, audience, format, note: note.trim() }, controller.current.signal);
       setSubject(draft.subject);
       setBody(draft.body);
       setStatus('idle');

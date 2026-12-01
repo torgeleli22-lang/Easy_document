@@ -289,15 +289,15 @@ export function createHttpFollowUpClient(baseUrl: string): FollowUpClient {
         if (!job.answer) throw new ServerError('답을 받지 못했어요. 다시 시도해 주세요.');
         return job.answer;
       }),
-    draftReply: ({ result, audience, format, note }: DraftInput, signal) =>
+    draftReply: ({ source, audience, format, note }: DraftInput, signal) =>
       guard(async () => {
         const job = await submit(
           {
             kind: 'reply',
-            doc_type: result.doc_type,
-            summary: result.summary,
-            key_points: (result.key_points ?? []).map((point) => point.text),
-            tasks: result.tasks.map((task) => ({ action: task.action, deadline: task.deadline })),
+            doc_type: source.docType,
+            summary: source.summary,
+            key_points: source.keyPoints,
+            tasks: source.tasks,
             audience,
             format,
             note,
