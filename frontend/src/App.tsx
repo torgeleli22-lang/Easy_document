@@ -3,6 +3,7 @@ import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router-d
 import { AnalysisProvider } from '@/state/AnalysisContext';
 import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
+import { TrialBanner } from '@/components/TrialBanner';
 import { CapturePage } from '@/features/capture/CapturePage';
 import { AnalysisPage } from '@/features/analysis/AnalysisPage';
 import { ResultPage } from '@/features/result/ResultPage';
@@ -30,17 +31,20 @@ export function App() {
         <ScrollToTop />
         <div className="app">
           <SiteHeader />
-          <main className="app__main">
-            <Routes>
-              <Route path="/" element={<CapturePage />} />
-              <Route path="/analysis" element={<AnalysisPage />} />
-              <Route path="/result" element={<ResultPage />} />
-              <Route path="/archive" element={<ArchivePage />} />
-              <Route path="/archive/:id" element={<ArchiveDetailPage />} />
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
-          </main>
-          <SiteFooter />
+          <div className="app__column">
+            <TrialBanner />
+            <main className="app__main">
+              <Routes>
+                <Route path="/" element={<CapturePage />} />
+                <Route path="/analysis" element={<AnalysisPage />} />
+                <Route path="/result" element={<ResultPage />} />
+                <Route path="/archive" element={<ArchivePage />} />
+                <Route path="/archive/:id" element={<ArchiveDetailPage />} />
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </main>
+            <SiteFooter />
+          </div>
         </div>
       </HashRouter>
     </AnalysisProvider>

@@ -77,15 +77,35 @@ a {
 
 /* ── 레이아웃 ─────────────────────────────────────────── */
 
-/* 헤더·본문·푸터가 세로로 쌓이고, 본문이 남은 높이를 채웁니다 */
+/*
+ * 앱 틀. 넓은 화면은 왼쪽 사이드바 + 오른쪽 본문, 좁은 화면은 위쪽 막대 + 본문 + 아래쪽 탭.
+ * 본문 칸은 체험판 안내·본문·푸터가 세로로 쌓이고, 본문이 남은 높이를 채웁니다.
+ */
 .app {
+  min-height: 100vh;
+}
+
+.app__column {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 100vh;
+  padding-bottom: calc(var(--tabbar-height) + env(safe-area-inset-bottom, 0px));
 }
 
 .app__main {
   flex: 1;
+}
+
+@media (min-width: 64rem) {
+  .app {
+    display: grid;
+    grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  }
+
+  .app__column {
+    padding-bottom: 0;
+  }
 }
 
 /* 화면 폭에 맞춰 양옆 여백을 주는 공통 래퍼 */
@@ -192,12 +212,12 @@ a {
 }
 
 .button--primary:hover {
-  background: var(--color-navy-900);
+  background: var(--color-navy-600);
 }
 
 .button--secondary {
   background: var(--color-surface);
-  color: var(--color-navy-700);
+  color: var(--color-text);
   border-color: var(--color-border-strong);
 }
 

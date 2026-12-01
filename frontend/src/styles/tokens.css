@@ -12,30 +12,31 @@
 
 :root {
   /* ── 색 ────────────────────────────────────────────────
-     네이비는 관공서·법률 문서에서 오래 쓰여온 색이라,
-     "공적인 것을 다루는 곳"이라는 인상을 별다른 장치 없이 줍니다. */
-  --color-navy-900: #0a2540; /* 헤더 바, 가장 강한 제목 */
-  --color-navy-800: #0f3050;
-  --color-navy-700: #13395f; /* 기본 버튼 */
-  --color-navy-600: #1a4a78;
-  --color-navy-100: #e3ebf3;
-  --color-navy-050: #f1f5f9;
+     업무용 SaaS 구성: 짙은 남색 사이드바(신뢰감) + 선명한 파랑 주 버튼(할 일의 방향).
+     파랑은 누를 수 있는 것과 진행 표시에만, 빨강은 급한 기한·위험에만 씁니다.
+     (예전 이름 navy-700/600은 "주 색"으로 쓰이던 자리라 값만 파랑으로 바꿨습니다.) */
+  --color-navy-900: #161d2f; /* 사이드바, 가장 강한 제목 */
+  --color-navy-800: #222a3e; /* 사이드바에서 고른 메뉴 */
+  --color-navy-700: #2b57e0; /* 주 버튼·강조 (흰 글자 대비 5.1:1) */
+  --color-navy-600: #1f45c4; /* 주 버튼을 가리켰을 때 */
+  --color-navy-100: #dbe5ff;
+  --color-navy-050: #eef3ff;
 
-  --color-bg: #f6f8fa; /* 종이에 가까운 아주 옅은 회청색 */
+  --color-bg: #f3f5f9; /* 흰 카드가 떠 보이는 연회색 바탕 */
   --color-surface: #ffffff;
-  --color-surface-sunken: #f1f4f7;
+  --color-surface-sunken: #f5f7fa;
 
-  --color-text: #0d1b2a; /* 배경 대비 16:1 */
-  --color-text-muted: #4a5a6a; /* 배경 대비 7:1, 보조 설명용 */
-  --color-text-on-dark: #eef3f8;
-  --color-text-on-dark-muted: #a9bed2;
+  --color-text: #101828; /* 바탕 대비 16:1 */
+  --color-text-muted: #525c6b; /* 흰 바탕 대비 6.6:1. 레퍼런스의 옅은 회색보다 진하게 */
+  --color-text-on-dark: #f1f4fa;
+  --color-text-on-dark-muted: #aab4c8;
 
-  --color-border: #d3dce5;
-  --color-border-strong: #b3c1cf;
+  --color-border: #e1e6ee;
+  --color-border-strong: #c5cedb;
 
   /* 강조. 링크와 진행 표시에 씁니다 */
-  --color-accent: #1a4a78;
-  --color-accent-soft: #e8f0f7;
+  --color-accent: #2b57e0;
+  --color-accent-soft: #eef3ff;
 
   /* 인장(seal) 색. 검토가 끝났다는 표시에만 아껴 씁니다 */
   --color-seal: #8a6d29;
@@ -83,16 +84,20 @@
   /* 손가락으로 누를 수 있는 최소 크기. 권장치(44px)보다 키웠습니다 */
   --touch-target: 3.5rem;
 
-  /* 모서리를 거의 주지 않습니다. 둥글수록 서류보다 앱처럼 보입니다 */
-  --radius-sm: 0.25rem;
-  --radius: 0.375rem;
-  --radius-lg: 0.5rem;
+  /* 흰 카드는 넉넉히 둥글게, 버튼·입력은 조금 덜 */
+  --radius-sm: 0.375rem;
+  --radius: 0.625rem;
+  --radius-lg: 0.875rem;
 
-  --shadow-sm: 0 1px 2px rgb(10 37 64 / 6%);
-  --shadow: 0 1px 3px rgb(10 37 64 / 8%), 0 6px 16px rgb(10 37 64 / 6%);
-  --shadow-lg: 0 2px 6px rgb(10 37 64 / 10%), 0 16px 40px rgb(10 37 64 / 10%);
+  --shadow-sm: 0 1px 2px rgb(16 24 40 / 5%);
+  --shadow: 0 1px 3px rgb(16 24 40 / 6%), 0 8px 20px rgb(16 24 40 / 5%);
+  --shadow-lg: 0 4px 10px rgb(16 24 40 / 8%), 0 20px 44px rgb(16 24 40 / 12%);
 
-  --focus-ring: 3px solid #1a4a78;
+  --focus-ring: 3px solid #2b57e0;
+
+  /* 넓은 화면 사이드바 폭, 좁은 화면 아래 탭 높이 */
+  --sidebar-width: 15rem;
+  --tabbar-height: 4.25rem;
   --focus-offset: 2px;
 
   /* 한 줄이 너무 길면 눈이 다음 줄을 못 찾습니다. 본문은 좁게 묶습니다 */

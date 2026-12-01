@@ -9,7 +9,7 @@ import {
   type RecentFilter,
   type SavedDocument,
 } from '@/lib/archive';
-import { formatAgo, formatDate, toIso } from '@/lib/date';
+import { daysUntil, formatAgo, formatDate, toIso } from '@/lib/date';
 import { downloadBlob } from '@/lib/download';
 import { MultiAsk } from './MultiAsk';
 import './archive.css';
@@ -81,10 +81,10 @@ export function ArchivePage() {
       <header>
         <span className="eyebrow">내 보관함</span>
         <h1 className="page-title title">보관한 문서</h1>
-        <p className="lead">
-          저장한 문서 {documents.length}건. 무슨 내용이었는지 낱말 하나만 떠올려도 찾을 수 있어요.
-        </p>
+        <p className="lead">무슨 내용이었는지 낱말 하나만 떠올려도 찾을 수 있어요.</p>
       </header>
+
+      {documents.length > 0 && <ArchiveStats documents={documents} />}
 
       <div className="archive__search">
         <label htmlFor="archive-query" className="sr-only">
@@ -219,6 +219,30 @@ function FilterGroup<T extends string>({
         </button>
       ))}
     </div>
+  );
+}
+
+/** 보관함 요약 숫자. 지금 있는 데이터로만 셉니다 (처리 상태 같은 없는 기능은 만들지 않음) */
+function ArchiveStats({ documents }: { documents: SavedDocument[] }) {
+  // 문서에 적힌 기한 중 오늘부터 7일 안에 오는 것
+  const soon = documents
+    .flatMap((doc) => doc.tasks)
+    .filter((task) => task.deadline && daysUntil(task.deadline) >= 0 && daysUntil(task.deadline) <= 7).length;
+  const questions = documents.reduce((sum, doc) => sum + (doc.questions?.length ?? 0), 0);
+  const stats = [
+    { label: '보관한 문서', value: documents.length, tone: '' },
+    { label: '7일 안 기한', value: soon, tone: soon > 0 ? ' stat--urgent' : '' },
+    { label: '문서에 한 질문', value: questions, tone: '' },
+  ];
+  return (
+    <dl className="stats">
+      {stats.map((stat) => (
+        <div key={stat.label} className={`stat${stat.tone}`}>
+          <dt>{stat.label}</dt>
+          <dd>{stat.value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 

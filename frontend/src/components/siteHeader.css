@@ -1,108 +1,235 @@
-.site-header {
-  background: var(--color-navy-900);
-  color: var(--color-text-on-dark);
-  border-bottom: 3px solid var(--color-navy-600);
-}
+/* ── 이름표 (사이드바·위쪽 막대 공통) ───────────────── */
 
-.site-header__inner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-  min-height: 4.5rem;
-  padding-top: var(--space-3);
-  padding-bottom: var(--space-3);
-}
-
-.site-header__brand {
+.brand {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  color: inherit;
+  color: var(--color-text-on-dark);
   text-decoration: none;
 }
 
-/* 서류에 찍는 인장처럼 각진 네모로 둡니다 */
-.site-header__mark {
+.brand__mark {
   display: grid;
   place-items: center;
-  width: 2.75rem;
-  height: 2.75rem;
+  width: 2.25rem;
+  height: 2.25rem;
   flex: none;
-  border: 2px solid var(--color-text-on-dark);
-  border-radius: var(--radius-sm);
-  font-size: var(--font-size-lg);
+  font-family: var(--font-display);
+  font-size: var(--font-size-base);
   font-weight: 700;
+  color: #fff;
+  background: var(--color-navy-700);
+  border-radius: var(--radius);
 }
 
-.site-header__name {
+.brand__name {
   display: flex;
   flex-direction: column;
   line-height: 1.25;
 }
 
-.site-header__title {
-  font-size: var(--font-size-xl);
+.brand__title {
+  font-family: var(--font-display);
+  font-size: var(--font-size-lg);
   font-weight: 700;
+  letter-spacing: var(--letter-spacing-heading);
 }
 
-.site-header__tagline {
+.brand__tagline {
   font-size: var(--font-size-xs);
   color: var(--color-text-on-dark-muted);
 }
 
-.site-header__note {
+/* ── 넓은 화면: 사이드바 ─────────────────────────────── */
+
+.sidebar {
   display: none;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--font-size-xs);
-  color: var(--color-text-on-dark-muted);
 }
 
-.site-header__dot {
-  width: 0.5rem;
-  height: 0.5rem;
-  border-radius: 50%;
-  background: #4ea87e;
-}
-
-/* 좁은 화면에서는 문구를 빼고 이름만 남깁니다 */
-@media (min-width: 40rem) {
-  .site-header__note {
+@media (min-width: 64rem) {
+  .sidebar {
+    position: sticky;
+    top: 0;
     display: flex;
+    flex-direction: column;
+    gap: var(--space-5);
+    height: 100vh;
+    padding: var(--space-5) var(--space-4);
+    color: var(--color-text-on-dark);
+    background: var(--color-navy-900);
   }
 }
 
-/* ── 주 메뉴 ────────────────────────────────────────── */
-
-.site-nav {
-  background: var(--color-navy-800);
+.sidebar__cta {
+  min-height: 3rem;
+  font-size: var(--font-size-sm);
 }
 
-.site-nav__inner {
+.sidebar__menu {
   display: flex;
+  flex-direction: column;
   gap: var(--space-1);
 }
 
-.site-nav__link {
-  display: inline-flex;
+.sidebar__link {
+  position: relative;
+  display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-3);
   min-height: 3rem;
-  padding: 0 var(--space-4);
-  border-bottom: 3px solid transparent;
+  padding: 0 var(--space-3);
+  font-size: var(--font-size-sm);
   color: var(--color-text-on-dark-muted);
+  text-decoration: none;
+  border-radius: var(--radius);
+}
+
+.sidebar__link:hover {
+  color: var(--color-text-on-dark);
+  background: rgb(255 255 255 / 5%);
+}
+
+/* 고른 메뉴: 밝은 바탕 + 왼쪽 막대 + 굵은 글자 (색에만 기대지 않음) */
+.sidebar__link--active {
   font-weight: 700;
+  color: var(--color-text-on-dark);
+  background: var(--color-navy-800);
+}
+
+.sidebar__link--active::before {
+  content: '';
+  position: absolute;
+  left: -0.25rem;
+  top: 0.6rem;
+  bottom: 0.6rem;
+  width: 3px;
+  background: var(--color-navy-700);
+  border-radius: 2px;
+}
+
+.sidebar__label {
+  flex: 1;
+}
+
+.sidebar__count {
+  font-family: var(--font-display);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--font-size-xs);
+}
+
+.sidebar__note {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: auto;
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+  color: var(--color-text-on-dark-muted);
+}
+
+.sidebar__note svg {
+  flex: none;
+  margin-top: 0.15rem;
+  color: #6fcf97;
+}
+
+/* ── 좁은 화면: 위쪽 막대 ────────────────────────────── */
+
+.mobilebar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 3.75rem;
+  padding: var(--space-2) var(--space-4);
+  background: var(--color-navy-900);
+}
+
+.mobilebar__add {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  color: #fff;
+  background: var(--color-navy-700);
+  border-radius: var(--radius);
+}
+
+@media (min-width: 64rem) {
+  .mobilebar {
+    display: none;
+  }
+}
+
+/* ── 좁은 화면: 아래쪽 탭 ────────────────────────────── */
+
+.tabbar {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  min-height: var(--tabbar-height);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  background: var(--color-surface);
+  border-top: 1px solid var(--color-border);
+  box-shadow: 0 -4px 16px rgb(16 24 40 / 6%);
+}
+
+.tabbar__link {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.15rem;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
   text-decoration: none;
 }
 
-.site-nav__link:hover {
-  color: var(--color-text-on-dark);
+/* 고른 탭: 파란 글자 + 위쪽 막대 + 굵게 */
+.tabbar__link--active {
+  font-weight: 700;
+  color: var(--color-navy-700);
 }
 
-.site-nav__link--active {
-  color: var(--color-text-on-dark);
-  border-bottom-color: var(--color-seal-soft);
+.tabbar__link--active::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 30%;
+  right: 30%;
+  height: 3px;
+  background: var(--color-navy-700);
+  border-radius: 0 0 3px 3px;
+}
+
+.tabbar__icon {
+  position: relative;
+}
+
+.tabbar__count {
+  position: absolute;
+  top: -0.35rem;
+  right: -0.9rem;
+  min-width: 1.15rem;
+  padding: 0 0.3rem;
+  font-family: var(--font-display);
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 1.15rem;
+  text-align: center;
+  color: #fff;
+  background: var(--color-navy-700);
+  border-radius: 999px;
+}
+
+@media (min-width: 64rem) {
+  .tabbar {
+    display: none;
+  }
 }
 
 /* ── 체험판 안내 ─────────────────────────────────────── */

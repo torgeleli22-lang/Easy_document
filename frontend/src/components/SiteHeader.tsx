@@ -1,59 +1,88 @@
 import { Link, NavLink } from 'react-router-dom';
-import { isMockMode } from '@/lib/client';
+import { useArchive } from '@/lib/archive';
+import { FolderIcon, PlusIcon, ScanIcon, ShieldIcon } from './icons';
 import './siteHeader.css';
 
 /**
- * 사이트 헤더.
+ * 사이트 메뉴.
  *
- * 화면마다 같은 자리에 있어서 "어느 서비스 안에 들어와 있다"는 감각을 줍니다.
- * 점검하기 · 보관함 두 곳을 오갑니다.
+ * 넓은 화면: 왼쪽 사이드바(이름, "+ 문서 맡기", 메뉴와 개수, 저장 원칙).
+ * 좁은 화면: 위쪽 막대(이름, + 버튼)와 아래쪽 탭(엄지로 닿는 자리).
+ * 메뉴는 늘 아이콘과 글자를 함께 쓰고, 고른 메뉴는 색뿐 아니라 막대·굵기로도 구분합니다.
  */
+const MENU = [
+  { to: '/', label: '점검하기', icon: <ScanIcon />, end: true },
+  { to: '/archive', label: '보관함', icon: <FolderIcon />, end: false },
+] as const;
+
 export function SiteHeader() {
-  const navClass = ({ isActive }: { isActive: boolean }) =>
-    `site-nav__link${isActive ? ' site-nav__link--active' : ''}`;
+  const documents = useArchive();
+  const count = documents?.length ?? 0;
+
+  const linkClass = (base: string) => ({ isActive }: { isActive: boolean }) =>
+    `${base}${isActive ? ` ${base}--active` : ''}`;
 
   return (
-    <header className="site-header">
-      <div className="container site-header__inner">
-        <Link to="/" className="site-header__brand">
-          <span className="site-header__mark" aria-hidden="true">
+    <>
+      <aside className="sidebar" aria-label="주 메뉴">
+        <Link to="/" className="brand">
+          <span className="brand__mark" aria-hidden="true">
             쉬
           </span>
-          <span className="site-header__name">
-            <span className="site-header__title title">쉬운말</span>
-            <span className="site-header__tagline">문서 풀이 · 질문 · 회신</span>
+          <span className="brand__name">
+            <span className="brand__title">쉬운말</span>
+            <span className="brand__tagline">문서 풀이 · 질문 · 회신</span>
           </span>
         </Link>
 
-        <p className="site-header__note">
-          <span className="site-header__dot" aria-hidden="true" />
-          문서는 서버에 저장하지 않습니다
+        <Link to="/" className="button button--primary button--block sidebar__cta">
+          <PlusIcon />
+          문서 맡기
+        </Link>
+
+        <nav>
+          <ul className="sidebar__menu">
+            {MENU.map((item) => (
+              <li key={item.to}>
+                <NavLink to={item.to} end={item.end} className={linkClass('sidebar__link')}>
+                  {item.icon}
+                  <span className="sidebar__label">{item.label}</span>
+                  {item.to === '/archive' && count > 0 && <span className="sidebar__count">{count}</span>}
+                </NavLink>
+              </li>
+            ))}
+          </ul>
+        </nav>
+
+        <p className="sidebar__note">
+          <ShieldIcon />
+          문서는 서버에 저장하지 않아요. 보관함은 이 기기에만 있어요.
         </p>
-      </div>
+      </aside>
 
-      <nav className="site-nav" aria-label="주 메뉴">
-        <div className="container site-nav__inner">
-          <NavLink to="/" end className={navClass}>
-            점검하기
-          </NavLink>
-          <NavLink to="/archive" className={navClass}>
-            보관함
-          </NavLink>
-        </div>
-      </nav>
+      <header className="mobilebar">
+        <Link to="/" className="brand">
+          <span className="brand__mark" aria-hidden="true">
+            쉬
+          </span>
+          <span className="brand__title">쉬운말</span>
+        </Link>
+        <Link to="/" className="mobilebar__add" aria-label="문서 맡기">
+          <PlusIcon />
+        </Link>
+      </header>
 
-      {/* 실제 AI가 연결되지 않은 상태에서 결과를 진짜 분석으로 오해하지 않게 합니다 */}
-      {isMockMode && (
-        <div className="trial-banner" role="note">
-          <div className="container trial-banner__inner">
-            <strong className="trial-banner__label">체험판</strong>
-            <span>
-              아직 실제 AI 분석이 연결되지 않았어요. 어떤 문서를 올려도 <b>예시 결과</b>가 나옵니다.
-              실제 문서 내용은 어디에도 보내지 않아요.
+      <nav className="tabbar" aria-label="주 메뉴">
+        {MENU.map((item) => (
+          <NavLink key={item.to} to={item.to} end={item.end} className={linkClass('tabbar__link')}>
+            <span className="tabbar__icon">
+              {item.icon}
+              {item.to === '/archive' && count > 0 && <span className="tabbar__count">{count}</span>}
             </span>
-          </div>
-        </div>
-      )}
-    </header>
+            {item.label}
+          </NavLink>
+        ))}
+      </nav>
+    </>
   );
 }
