@@ -43,7 +43,7 @@ export function App() {
               <TrialBanner />
               <main className="app__main">
                 <Routes>
-                  {/* 첫 화면은 보관함 업무 화면입니다. 문서는 "+ 문서 맡기" 등록 창으로 맡깁니다 */}
+                  {/* 첫 화면은 보관함 업무 화면입니다. 문서는 "+ 문서 업로드" 등록 창으로 맡깁니다 */}
                   <Route
                     path="/"
                     element={<Navigate to="/archive" replace />}

@@ -27,7 +27,7 @@ function hasFiles(event: DragEvent): boolean {
 }
 
 /**
- * 문서 맡기 등록 창.
+ * 문서 업로드 등록 창.
  *
  * 사진·PDF는 고르거나 끌어 놓거나 Ctrl+V로, 글은 붙여넣어 맡깁니다. 종류를 미리 고르게 하지 않습니다.
  * 창이 열려 있는 동안에만 화면 전체의 끌어 놓기·붙여넣기를 받습니다. Esc나 바깥을 누르면 닫힙니다.
@@ -143,7 +143,7 @@ export function IntakeModal() {
       >
         <header className="modal__head">
           <h2 id="intake-title" className="modal__title">
-            문서 맡기기
+            문서 업로드
           </h2>
           <button type="button" className="modal__close" aria-label="닫기" onClick={close}>
             ✕

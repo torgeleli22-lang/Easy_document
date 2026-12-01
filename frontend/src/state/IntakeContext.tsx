@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 
 /**
- * "문서 맡기" 등록 창을 여닫는 상태. 사이드바·위쪽 막대·빈 보관함 어디서든 같은 창을 엽니다.
+ * "문서 업로드" 등록 창을 여닫는 상태. 사이드바·위쪽 막대·빈 보관함 어디서든 같은 창을 엽니다.
  */
 interface IntakeState {
   isOpen: boolean;

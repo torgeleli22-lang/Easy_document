@@ -350,3 +350,369 @@
   flex-wrap: wrap;
   gap: var(--space-3);
 }
+
+/* ── 보기 전환 (목록 / 캘린더, 저장한 날 / 기한) ─────── */
+
+.segmented {
+  display: inline-flex;
+  padding: 3px;
+  background: var(--color-surface-sunken);
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+}
+
+.segmented button {
+  min-height: 2.25rem;
+  padding: 0 var(--space-3);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+  background: none;
+  border: 0;
+  border-radius: 999px;
+}
+
+/* 고른 쪽: 흰 바탕 + 굵게 + 그림자 (색에만 기대지 않음) */
+.segmented button[aria-pressed='true'] {
+  font-weight: 700;
+  color: var(--color-text);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+/* 좁은 화면 캘린더 보기: 목록 대신 캘린더를 봅니다 */
+@media (max-width: 63.99rem) {
+  .workspace--calendar .doclist__items,
+  .workspace--calendar .doclist__none {
+    display: none;
+  }
+}
+
+/* ── 폴더 ───────────────────────────────────────────── */
+
+.folders {
+  padding: 0 var(--space-4) var(--space-3);
+}
+
+.folders__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+@media (min-width: 64rem) {
+  .folders__list {
+    flex-direction: column;
+    flex-wrap: nowrap;
+  }
+}
+
+.folders__row {
+  position: relative;
+}
+
+.folders__item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 2.5rem;
+  padding: 0 var(--space-3);
+  font-size: var(--font-size-sm);
+  color: var(--color-text);
+  text-align: left;
+  background: none;
+  border: 1px dashed transparent;
+  border-radius: var(--radius);
+  transition:
+    background 0.15s,
+    border-color 0.15s,
+    transform 0.15s;
+}
+
+.folders__item svg {
+  flex: none;
+  color: var(--color-text-muted);
+}
+
+.folders__item:hover {
+  background: var(--color-surface-sunken);
+}
+
+.folders__item.is-current {
+  font-weight: 700;
+  background: var(--color-navy-050);
+}
+
+.folders__item.is-current svg {
+  color: var(--color-navy-700);
+}
+
+/* 문서를 끌어 위에 올렸을 때: 놓을 수 있다는 표시 */
+.folders__item.is-over {
+  background: var(--color-navy-050);
+  border-color: var(--color-navy-700);
+  transform: scale(1.02);
+}
+
+.folders__count {
+  margin-left: auto;
+  font-family: var(--font-display);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-muted);
+}
+
+.folders__remove {
+  position: absolute;
+  top: 50%;
+  right: 2.4rem;
+  display: none;
+  width: 1.6rem;
+  height: 1.6rem;
+  color: var(--color-text-muted);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 50%;
+  transform: translateY(-50%);
+}
+
+.folders__row:hover .folders__remove,
+.folders__remove:focus-visible {
+  display: grid;
+  place-items: center;
+}
+
+.folders__add {
+  color: var(--color-navy-700);
+}
+
+.folders__new {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.folders__new .field {
+  flex: 1;
+  min-width: 0;
+  min-height: 2.5rem;
+}
+
+.doclist__selects {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+}
+
+.doclist__selects .field {
+  min-height: 2.75rem;
+  padding: 0 var(--space-2);
+  font-size: var(--font-size-xs);
+}
+
+.doclist__hint {
+  padding: var(--space-2) var(--space-4) 0;
+}
+
+@media (hover: none) {
+  .doclist__hint {
+    display: none;
+  }
+}
+
+/* 일자별 묶음 머리 */
+.doclist__group {
+  padding: var(--space-3) var(--space-4) var(--space-1);
+  font-family: var(--font-display);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+  background: var(--color-surface-sunken);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.docitem {
+  cursor: grab;
+}
+
+.docitem.is-dragging {
+  opacity: 0.45;
+}
+
+.docitem__keywords {
+  font-size: var(--font-size-xs);
+  color: var(--color-navy-700);
+}
+
+/* ── 상세: 폴더·키워드 정리 ─────────────────────────── */
+
+.organizer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+
+.organizer__folder {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.organizer__folder .field {
+  min-height: 2.5rem;
+  padding: 0 var(--space-2);
+  font-size: var(--font-size-sm);
+}
+
+.organizer__keywords {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.organizer__keyword {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+}
+
+.organizer__keyword button {
+  padding: 0 0.15rem;
+  font-size: 1rem;
+  line-height: 1;
+  color: var(--color-text-muted);
+  background: none;
+  border: 0;
+}
+
+.organizer__add .field {
+  width: 7.5rem;
+  min-height: 2.25rem;
+  padding: 0 var(--space-2);
+  font-size: var(--font-size-xs);
+}
+
+/* ── 캘린더 ─────────────────────────────────────────── */
+
+.calendar {
+  gap: 0;
+  padding: var(--space-2);
+}
+
+.calendar__row {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+.calendar__weekdays span {
+  padding: var(--space-2) 0;
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  text-align: center;
+  color: var(--color-text-muted);
+}
+
+.calendar__weekdays span:first-child {
+  color: var(--color-danger);
+}
+
+.calendar__cell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  min-height: 3.5rem;
+  padding: var(--space-1);
+  text-align: left;
+  background: none;
+  border: 1px solid transparent;
+  border-top-color: var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+@media (min-width: 64rem) {
+  .calendar__cell {
+    min-height: 6.5rem;
+  }
+}
+
+.calendar__cell:hover {
+  background: var(--color-surface-sunken);
+}
+
+.calendar__cell[aria-selected='true'] {
+  background: var(--color-navy-050);
+  border-color: var(--color-navy-700);
+}
+
+.calendar__cell.is-outside {
+  opacity: 0.4;
+}
+
+.calendar__day {
+  font-family: var(--font-display);
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+}
+
+.calendar__cell.is-today .calendar__day {
+  display: inline-grid;
+  place-items: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  color: #fff;
+  background: var(--color-navy-700);
+  border-radius: 50%;
+}
+
+/* 넓은 화면: 칸 안에 제목 / 좁은 화면: 개수 점만 */
+.calendar__chip {
+  display: none;
+  overflow: hidden;
+  font-size: 0.72rem;
+  line-height: 1.35;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  padding: 1px 4px;
+  color: var(--color-navy-700);
+  background: var(--color-navy-050);
+  border-radius: 4px;
+}
+
+.calendar__more {
+  display: none;
+  font-size: 0.72rem;
+  color: var(--color-text-muted);
+}
+
+.calendar__dot {
+  align-self: flex-start;
+  min-width: 1.15rem;
+  padding: 0 0.3rem;
+  font-family: var(--font-display);
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 1.15rem;
+  text-align: center;
+  color: #fff;
+  background: var(--color-navy-700);
+  border-radius: 999px;
+}
+
+@media (min-width: 64rem) {
+  .calendar__chip,
+  .calendar__more {
+    display: block;
+  }
+
+  .calendar__dot {
+    display: none;
+  }
+}
+
+.calendar__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}

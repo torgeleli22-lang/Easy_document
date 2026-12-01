@@ -5,10 +5,14 @@ import {
   askPassagesOf,
   deleteDocument,
   getDocument,
+  createFolder,
   markViewed,
+  moveToFolder,
+  setKeywords,
   sourcePassageId,
   updateDocument,
   useArchive,
+  useFolders,
   type SavedDocument,
 } from '@/lib/archive';
 import { maskText } from '@shared/pii';
@@ -36,6 +40,7 @@ export function ArchiveDetailPage() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
   const documents = useArchive();
+  const folders = useFolders(documents);
   const [missing, setMissing] = useState(false);
   const [editing, setEditing] = useState(false);
   // 할 일의 "원본에서 보기"를 누르면 그 부분을 원본에서 밝게 보여줍니다
@@ -146,6 +151,7 @@ export function ArchiveDetailPage() {
             </button>
           </div>
         </div>
+        <Organizer doc={doc} folders={folders} />
       </header>
 
       {nextTask && (
@@ -322,6 +328,77 @@ export function ArchiveDetailPage() {
           </section>
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * 정리: 폴더 고르기와 키워드 고치기.
+ * 키워드는 AI가 분석할 때 만든 것에 사용자가 더하거나 뺄 수 있고, 폴더는 끌어 놓기 대신 여기서도 옮길 수 있습니다.
+ */
+function Organizer({ doc, folders }: { doc: SavedDocument; folders: string[] }) {
+  const [adding, setAdding] = useState('');
+
+  const changeFolder = async (value: string) => {
+    if (value === '__new') {
+      const name = window.prompt('새 폴더 이름');
+      const created = name ? await createFolder(name) : null;
+      if (created) await moveToFolder(doc.id, created);
+      return;
+    }
+    await moveToFolder(doc.id, value || null);
+  };
+
+  const addKeyword = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!adding.trim()) return;
+    await setKeywords(doc.id, [...doc.keywords, adding]);
+    setAdding('');
+  };
+
+  return (
+    <div className="organizer">
+      <label className="organizer__folder">
+        <span className="meta">폴더</span>
+        <select className="field" value={doc.folder ?? ''} onChange={(event) => void changeFolder(event.target.value)}>
+          <option value="">분류 안 됨</option>
+          {folders.map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+          <option value="__new">+ 새 폴더…</option>
+        </select>
+      </label>
+      <ul className="organizer__keywords" aria-label="키워드">
+        {doc.keywords.map((keyword) => (
+          <li key={keyword} className="keyword organizer__keyword">
+            #{keyword}
+            <button
+              type="button"
+              aria-label={`${keyword} 키워드 빼기`}
+              onClick={() => void setKeywords(doc.id, doc.keywords.filter((item) => item !== keyword))}
+            >
+              ×
+            </button>
+          </li>
+        ))}
+        <li>
+          <form className="organizer__add" onSubmit={addKeyword}>
+            <label className="sr-only" htmlFor="add-keyword">
+              키워드 더하기
+            </label>
+            <input
+              id="add-keyword"
+              className="field"
+              value={adding}
+              maxLength={20}
+              onChange={(event) => setAdding(event.target.value)}
+              placeholder="+ 키워드"
+            />
+          </form>
+        </li>
+      </ul>
     </div>
   );
 }

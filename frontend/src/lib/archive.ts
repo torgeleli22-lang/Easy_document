@@ -10,7 +10,7 @@ import type {
 } from '@shared/schemas/result';
 import { maskPersonalInfo } from '@shared/pii';
 import type { AnalysisInput, QaTurn } from './analysisClient';
-import { daysUntil } from './date';
+import { toIso } from './date';
 import { resizeImage } from './resizeImage';
 
 /**
@@ -59,7 +59,10 @@ export interface SavedDocument {
   keyPoints?: string[];
   /** 표로 정리 */
   tables?: SummaryTable[];
+  /** 핵심어. AI가 분석할 때 만들고, 사용자가 더하거나 뺄 수 있습니다 */
   keywords: string[];
+  /** 넣어 둔 폴더 이름. 없으면 "분류 안 됨" */
+  folder?: string | null;
   memo: string;
   /** 처음 보관한 시각 (ISO) */
   savedAt: string;
@@ -89,6 +92,8 @@ const DB_NAME = 'easy-document';
 const STORE = 'documents';
 /** 여러 문서(또는 보관함 전체)에 묻는 대화. 고른 문서 묶음마다 하나 */
 const CONVERSATIONS = 'conversations';
+/** 폴더 이름 목록 같은 보관함 설정 (문서가 하나도 없는 빈 폴더도 남도록) */
+const META = 'meta';
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
 /** IndexedDB를 못 쓰는 환경(일부 사생활 보호 모드)에서는 메모리에만 둡니다 */
@@ -98,12 +103,13 @@ function openDb(): Promise<IDBDatabase | null> {
   if (dbPromise) return dbPromise;
   dbPromise = new Promise((resolve) => {
     try {
-      // 2: 여러 문서에 묻는 대화 저장소 추가. 예전 판에서 올라와도 문서는 그대로 남습니다.
-      const request = indexedDB.open(DB_NAME, 2);
+      // 2: 여러 문서에 묻는 대화 저장소, 3: 폴더 목록 저장소. 예전 판에서 올라와도 문서는 그대로 남습니다.
+      const request = indexedDB.open(DB_NAME, 3);
       request.onupgradeneeded = () => {
         const db = request.result;
         if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'id' });
         if (!db.objectStoreNames.contains(CONVERSATIONS)) db.createObjectStore(CONVERSATIONS, { keyPath: 'id' });
+        if (!db.objectStoreNames.contains(META)) db.createObjectStore(META, { keyPath: 'id' });
       };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => resolve(null);
@@ -252,6 +258,120 @@ export function sourcePassageId(doc: SavedDocument, askId: string): string | nul
   const index = Number(askId.replace(/^.*p/, '')) - 1;
   const ordered = [...(doc.sourcePassages ?? [])].sort((a, b) => a.order - b.order);
   return ordered[index]?.id ?? null;
+}
+
+// ── 폴더와 키워드 ────────────────────────────────────────
+
+const memoryFolders: string[] = [];
+const FOLDER_NAME_MAX = 30;
+
+async function storedFolders(): Promise<string[]> {
+  try {
+    const record = await run('readonly', (store) => store.get('folders') as IDBRequest<{ names: string[] } | undefined>, META);
+    return record?.names ?? [];
+  } catch {
+    return [...memoryFolders];
+  }
+}
+
+async function saveFolders(names: string[]): Promise<void> {
+  try {
+    await run('readwrite', (store) => store.put({ id: 'folders', names }), META);
+  } catch {
+    memoryFolders.splice(0, memoryFolders.length, ...names);
+  }
+  notify();
+}
+
+/** 폴더 이름 다듬기: 앞뒤 공백 제거, 길이 제한, 개인정보 가림 */
+export function cleanFolderName(name: string): string {
+  return maskPersonalInfo(name.replace(/\s+/g, ' ').trim()).text.slice(0, FOLDER_NAME_MAX);
+}
+
+export async function createFolder(name: string): Promise<string | null> {
+  const clean = cleanFolderName(name);
+  if (!clean) return null;
+  const names = await storedFolders();
+  if (!names.includes(clean)) await saveFolders([...names, clean]);
+  return clean;
+}
+
+/** 폴더를 지웁니다. 안에 있던 문서는 지우지 않고 "분류 안 됨"으로 돌아갑니다 */
+export async function deleteFolder(name: string): Promise<void> {
+  const docs = await listDocuments();
+  for (const doc of docs.filter((item) => item.folder === name)) {
+    await putDocument({ ...doc, folder: null });
+  }
+  await saveFolders((await storedFolders()).filter((item) => item !== name));
+}
+
+/** 문서를 폴더로 옮깁니다 (null이면 "분류 안 됨") */
+export function moveToFolder(docId: string, folder: string | null) {
+  return updateDocument(docId, (doc) => ({ ...doc, folder }));
+}
+
+/** 문서의 키워드를 바꿉니다. 겹치는 것과 빈 것을 빼고, 개인정보는 가립니다 */
+export function setKeywords(docId: string, keywords: string[]) {
+  const clean = [
+    ...new Set(keywords.map((keyword) => maskPersonalInfo(keyword.replace(/^#/, '').trim()).text).filter(Boolean)),
+  ].filter((keyword) => !keyword.includes('*'));
+  return updateDocument(docId, (doc) => ({ ...doc, keywords: clean.slice(0, 20) }));
+}
+
+/** 폴더 목록: 만들어 둔 폴더 + 문서에 붙어 있는 폴더(백업에서 불러온 것 등), 가나다순 */
+export function useFolders(documents: SavedDocument[] | null): string[] {
+  const [stored, setStored] = useState<string[]>([]);
+  useEffect(() => {
+    let alive = true;
+    const load = () => void storedFolders().then((names) => alive && setStored(names));
+    load();
+    listeners.add(load);
+    return () => {
+      alive = false;
+      listeners.delete(load);
+    };
+  }, []);
+  const fromDocs = (documents ?? []).map((doc) => doc.folder).filter((name): name is string => Boolean(name));
+  return [...new Set([...stored, ...fromDocs])].sort((a, b) => a.localeCompare(b, 'ko'));
+}
+
+/** 정렬 방식 */
+export type SortKey = 'viewed' | 'saved' | 'name' | 'deadline';
+
+/** 가장 가까운(오늘 이후) 기한. 없으면 null */
+export function nextDeadline(doc: SavedDocument): string | null {
+  const today = toIso(new Date());
+  return (
+    doc.tasks
+      .map((task) => task.deadline)
+      .filter((date): date is string => Boolean(date) && date! >= today)
+      .sort()[0] ?? null
+  );
+}
+
+export function sortDocuments(docs: SavedDocument[], key: SortKey): SavedDocument[] {
+  const list = [...docs];
+  if (key === 'viewed') return list.sort((a, b) => b.viewedAt.localeCompare(a.viewedAt));
+  if (key === 'saved') return list.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+  if (key === 'name') return list.sort((a, b) => a.title.localeCompare(b.title, 'ko'));
+  // 기한 가까운 순: 기한이 없는 문서는 뒤로
+  return list.sort((a, b) => {
+    const da = nextDeadline(a);
+    const db = nextDeadline(b);
+    if (da && db) return da.localeCompare(db);
+    if (da) return -1;
+    if (db) return 1;
+    return b.viewedAt.localeCompare(a.viewedAt);
+  });
+}
+
+/** 키워드별 문서 수 (많은 순) */
+export function keywordCounts(docs: SavedDocument[]): { keyword: string; count: number }[] {
+  const counts = new Map<string, number>();
+  for (const doc of docs) for (const keyword of doc.keywords) counts.set(keyword, (counts.get(keyword) ?? 0) + 1);
+  return [...counts.entries()]
+    .map(([keyword, count]) => ({ keyword, count }))
+    .sort((a, b) => b.count - a.count || a.keyword.localeCompare(b.keyword, 'ko'));
 }
 
 // ── 여러 문서에 묻는 대화 ────────────────────────────────
@@ -412,24 +532,14 @@ export function documentFromResult(
 
 // ── 찾기 ────────────────────────────────────────────────
 
-export type RecentFilter = 'all' | '7' | '30';
 
 /**
  * 보관함 검색. 띄어쓰기로 나눈 낱말이 모두 들어 있는 문서만 남기고,
  * 제목·핵심어에 걸리면 본문에 걸린 것보다 위로 올립니다.
  * 검색어가 없으면 최근에 본 순서대로 돌려줍니다.
  */
-export function searchDocuments(
-  docs: SavedDocument[],
-  query: string,
-  recent: RecentFilter = 'all',
-): SavedDocument[] {
-  const limit = recent === 'all' ? null : Number(recent);
-  const pool = docs.filter((doc) => {
-    if (limit === null) return true;
-    const daysAgo = -daysUntil(doc.viewedAt.slice(0, 10));
-    return daysAgo <= limit;
-  });
+export function searchDocuments(docs: SavedDocument[], query: string): SavedDocument[] {
+  const pool = docs;
 
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const byViewed = (a: SavedDocument, b: SavedDocument) => b.viewedAt.localeCompare(a.viewedAt);

@@ -8,9 +8,9 @@ import './siteHeader.css';
 /**
  * 사이트 메뉴.
  *
- * 넓은 화면: 왼쪽 사이드바(이름, "+ 문서 맡기", 메뉴와 개수, 저장 원칙).
+ * 넓은 화면: 왼쪽 사이드바(이름, "+ 문서 업로드", 메뉴와 개수, 저장 원칙).
  * 좁은 화면: 위쪽 막대(이름, + 버튼)와 아래쪽 탭(엄지로 닿는 자리).
- * "문서 맡기"는 화면을 옮기지 않고 등록 창을 엽니다.
+ * "문서 업로드"는 화면을 옮기지 않고 등록 창을 엽니다.
  * 메뉴는 늘 아이콘과 글자를 함께 쓰고, 고른 메뉴는 색뿐 아니라 막대·굵기로도 구분합니다.
  */
 
@@ -39,7 +39,7 @@ export function SiteHeader() {
 
         <button type="button" className="button button--primary button--block sidebar__cta" onClick={open}>
           <PlusIcon />
-          문서 맡기
+          문서 업로드
         </button>
 
         <nav>
@@ -75,7 +75,7 @@ export function SiteHeader() {
           </span>
           <span className="brand__title">쉬운말</span>
         </Link>
-        <button type="button" className="mobilebar__add" aria-label="문서 맡기" onClick={open}>
+        <button type="button" className="mobilebar__add" aria-label="문서 업로드" onClick={open}>
           <PlusIcon />
         </button>
       </header>
@@ -92,7 +92,7 @@ export function SiteHeader() {
           <span className="tabbar__icon">
             <PlusIcon />
           </span>
-          문서 맡기
+          문서 업로드
         </button>
         {result && (
           <NavLink to="/result" className={linkClass('tabbar__link')}>
