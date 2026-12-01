@@ -86,8 +86,16 @@ export interface AskInput {
   history: { question: string; answer: string }[];
 }
 
+/** 회신 초안에 쓰는 문서 정보. 결과 화면은 분석 결과에서, 보관함은 보관한 문서에서 만듭니다 */
+export interface ReplySource {
+  docType: string;
+  summary: string;
+  keyPoints: string[];
+  tasks: { action: string; deadline: string | null }[];
+}
+
 export interface DraftInput {
-  result: AnalysisResult;
+  source: ReplySource;
   audience: ReplyAudience;
   format: ReplyFormat;
   /** 덧붙일 요청 (선택) */

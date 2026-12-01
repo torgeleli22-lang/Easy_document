@@ -149,12 +149,6 @@ a {
   letter-spacing: var(--letter-spacing-heading);
 }
 
-/* 숫자 데이터(날짜, 건수, 시간, 금액): Inter의 고정폭 숫자로 줄이 맞게 */
-.num {
-  font-family: var(--font-display);
-  font-variant-numeric: tabular-nums;
-}
-
 /* 화면 제목. 여러 화면이 함께 씁니다 */
 .page-title {
   font-size: var(--font-size-xl);
@@ -244,11 +238,6 @@ a {
   width: 100%;
 }
 
-.button--large {
-  min-height: 4rem;
-  font-size: var(--font-size-lg);
-}
-
 .button:disabled {
   opacity: 0.45;
   cursor: not-allowed;
@@ -323,7 +312,6 @@ a {
   color: var(--color-safe);
 }
 
-
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -361,4 +349,265 @@ textarea.field {
   margin-bottom: var(--space-2);
   font-size: var(--font-size-sm);
   font-weight: 700;
+}
+
+/* ── 고르는 칩 (보관함 걸러보기, 예시 문서) ─────────── */
+
+.filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.filter__chip {
+  min-height: 2.75rem;
+  padding: var(--space-1) var(--space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: 999px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+}
+
+.filter__chip[aria-pressed='true'] {
+  background: var(--color-navy-700);
+  border-color: var(--color-navy-700);
+  color: var(--color-text-on-dark);
+  font-weight: 700;
+}
+
+/* ── 보관함 요약 숫자 ─────────────────────────────────── */
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin: var(--space-5) 0 0;
+}
+
+.stat {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: var(--space-1);
+  padding: var(--space-4);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.stat dt {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+}
+
+.stat dd {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--font-size-2xl);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  letter-spacing: var(--letter-spacing-heading);
+  color: var(--color-text);
+}
+
+/* 급한 기한이 있을 때만 빨강 (글자로도 "7일 안 기한"이라 적혀 있음) */
+.stat--urgent dd {
+  color: var(--color-danger);
+}
+
+/* ── 상세 칸 (PDF 1·2쪽의 오른쪽: 메타 줄, 큰 제목, 탭, 흰 패널) ── */
+
+.pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  width: 100%;
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: var(--space-5) var(--space-4) var(--space-6);
+}
+
+@media (min-width: 48rem) {
+  .pane {
+    padding: var(--space-6) var(--space-6) var(--space-7);
+  }
+}
+
+.pane--wide {
+  max-width: 88rem;
+}
+
+.pane__back {
+  font-size: var(--font-size-sm);
+}
+
+.pane__back a {
+  color: var(--color-text-muted);
+  text-decoration: none;
+}
+
+@media (min-width: 64rem) {
+  .pane__back {
+    display: none;
+  }
+}
+
+.pane__head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.pane__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+}
+
+.pane__titlerow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.pane__title {
+  font-size: var(--font-size-xl);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 48rem) {
+  .pane__title {
+    font-size: var(--font-size-2xl);
+  }
+}
+
+.pane__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.pane__stats .stats {
+  margin: 0;
+}
+
+/* 종류 색 점 */
+.dot {
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: var(--color-border-strong);
+}
+.dot--sky {
+  background: #5bb8dd;
+}
+.dot--rose {
+  background: #e98aa4;
+}
+.dot--lemon {
+  background: #e3c944;
+}
+.dot--lime {
+  background: #98cc5a;
+}
+.dot--lilac {
+  background: #a995e2;
+}
+
+/* 흰 패널 */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-5);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.panel__title {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+}
+
+.panel-grid {
+  display: grid;
+  gap: var(--space-4);
+}
+
+@media (min-width: 64rem) {
+  .panel-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* 가까운 할 일 막대 (PDF 1쪽 "지금 할 일") */
+.nowbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-navy-050);
+  border-radius: var(--radius-lg);
+}
+
+.nowbar p {
+  flex: 1 1 16rem;
+}
+
+/* 탭 (PDF 2쪽: 해설 / 원문 / 학생 공지 초안) */
+.tabs {
+  display: flex;
+  gap: var(--space-1);
+  overflow-x: auto;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.tabs__tab {
+  flex: none;
+  min-height: 3rem;
+  padding: 0 var(--space-4);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+  background: none;
+  border: 0;
+  border-bottom: 3px solid transparent;
+}
+
+.tabs__tab:hover {
+  color: var(--color-text);
+}
+
+/* 고른 탭: 파란 밑줄 + 굵게 (색에만 기대지 않음) */
+.tabs__tab[aria-selected='true'] {
+  font-weight: 700;
+  color: var(--color-text);
+  border-bottom-color: var(--color-navy-700);
+}
+
+.tabpanel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.tabpanel[hidden] {
+  display: none;
+}
+
+.button--small {
+  min-height: 2.75rem;
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--font-size-sm);
 }

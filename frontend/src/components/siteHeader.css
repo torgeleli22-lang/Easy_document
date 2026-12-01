@@ -148,6 +148,7 @@
 
 .mobilebar__add {
   display: grid;
+  border: 0;
   place-items: center;
   width: 2.75rem;
   height: 2.75rem;
@@ -169,7 +170,8 @@
   inset: auto 0 0;
   z-index: 20;
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
   min-height: var(--tabbar-height);
   padding-bottom: env(safe-area-inset-bottom, 0px);
   background: var(--color-surface);
@@ -179,6 +181,9 @@
 
 .tabbar__link {
   position: relative;
+  font: inherit;
+  background: none;
+  border: 0;
   display: flex;
   flex-direction: column;
   align-items: center;

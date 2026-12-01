@@ -37,35 +37,6 @@
   }
 }
 
-/* ── 결과서 머리글 ──────────────────────────────────── */
-
-.report-head {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
-  padding: var(--space-5);
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-top: 5px solid var(--color-navy-900);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow);
-}
-
-@media (min-width: 64rem) {
-  .report-head {
-    flex-direction: row;
-    align-items: flex-end;
-    justify-content: space-between;
-    padding: var(--space-5) var(--space-6);
-  }
-}
-
-.report-head__main {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
 /* ── 풀이 쪽 결과서 ─────────────────────────────────── */
 
 .report {
@@ -80,47 +51,6 @@
   .report {
     padding: var(--space-6);
   }
-}
-
-.report__heading {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.report__doc-type {
-  font-size: var(--font-size-2xl);
-  color: var(--color-navy-900);
-}
-
-/* 서식의 머리글 항목처럼 가로로 늘어놓습니다 */
-.report__facts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-5);
-  margin: 0;
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--color-border);
-}
-
-.report__fact {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.report__fact dt {
-  font-size: var(--font-size-xs);
-  color: var(--color-text-muted);
-}
-
-.report__fact dd {
-  margin: 0;
-  font-family: var(--font-display);
-  font-variant-numeric: tabular-nums;
-  font-size: var(--font-size-lg);
-  font-weight: 700;
-  color: var(--color-navy-900);
 }
 
 /* ── 결과서 항목 ─────────────────────────────────────── */
@@ -315,24 +245,6 @@
 }
 
 /* ── 결과 보관 ──────────────────────────────────────── */
-
-.result-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-3);
-  max-width: 34rem;
-}
-
-.result-actions .button {
-  flex: 1 1 12rem;
-}
-
-.result-actions__hint {
-  flex-basis: 100%;
-  font-size: var(--font-size-xs);
-  color: var(--color-text-muted);
-}
 
 .result-actions__error {
   flex-basis: 100%;

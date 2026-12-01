@@ -1,0 +1,197 @@
+/* ── 등록 창 (PDF 3쪽의 공문 등록 창 구성) ───────────── */
+
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: var(--space-4);
+  background: rgb(16 24 40 / 55%);
+  animation: modal-fade 0.18s ease-out;
+}
+
+@keyframes modal-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.modal__dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 60rem);
+  max-height: calc(100vh - 2rem);
+  overflow: auto;
+  background: var(--color-surface);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  animation: modal-rise 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.modal__dialog:focus {
+  outline: none;
+}
+
+@keyframes modal-rise {
+  from {
+    transform: translateY(12px) scale(0.98);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .modal,
+  .modal__dialog {
+    animation: none;
+  }
+}
+
+.modal__head,
+.modal__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+}
+
+.modal__head {
+  border-bottom: 1px solid var(--color-border);
+}
+
+.modal__foot {
+  justify-content: flex-end;
+  border-top: 1px solid var(--color-border);
+}
+
+.modal__foot .button {
+  min-height: 3rem;
+  font-size: var(--font-size-sm);
+}
+
+.modal__title {
+  font-size: var(--font-size-lg);
+}
+
+.modal__close {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  font-size: var(--font-size-base);
+  color: var(--color-text-muted);
+  background: var(--color-surface-sunken);
+  border: 0;
+  border-radius: var(--radius);
+}
+
+.modal__body {
+  padding: var(--space-5);
+}
+
+.intake-grid {
+  display: grid;
+  gap: var(--space-5);
+}
+
+@media (min-width: 48rem) {
+  .intake-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  }
+}
+
+.intake-grid__left,
+.intake-grid__right {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+/* 점선 상자: 누르면 파일 고르기, 끌어 놓으면 바로 점검 */
+.dropzone {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-6) var(--space-4);
+  text-align: left;
+  color: var(--color-text);
+  background: var(--color-navy-050);
+  border: 2px dashed var(--color-navy-100);
+  border-radius: var(--radius-lg);
+  transition:
+    border-color 0.15s,
+    background 0.15s;
+}
+
+.dropzone:hover,
+.dropzone.is-dragging {
+  background: var(--color-surface);
+  border-color: var(--color-navy-700);
+}
+
+.dropzone__title {
+  font-size: var(--font-size-lg);
+  color: var(--color-navy-700);
+}
+
+.dropzone__hint {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+}
+
+.dropzone kbd {
+  padding: 0 0.3em;
+  font-family: inherit;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 4px;
+  background: var(--color-surface);
+}
+
+.intake-notice {
+  padding: var(--space-3);
+  font-size: var(--font-size-sm);
+  color: var(--color-danger);
+  background: var(--color-danger-soft);
+  border-radius: var(--radius);
+}
+
+.checklist {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+}
+
+.checklist li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.checklist__mark {
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  flex: none;
+  font-family: var(--font-display);
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  color: var(--color-navy-700);
+  background: var(--color-navy-050);
+  border-radius: 50%;
+}
+
+.intake-textarea {
+  width: 100%;
+  resize: vertical;
+}
+
+.intake-examples {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}

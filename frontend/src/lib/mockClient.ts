@@ -272,18 +272,18 @@ export function createMockFollowUpClient(): FollowUpClient {
         follow_ups: context.suggestions.slice(0, 2),
       };
     },
-    async draftReply({ result, format }, signal) {
+    async draftReply({ source, format }, signal) {
       await wait(signal);
-      const tasks = result.tasks.map((task) => `- ${task.action}${task.deadline ? ` (${task.deadline}까지)` : ''}`);
+      const tasks = source.tasks.map((task) => `- ${task.action}${task.deadline ? ` (${task.deadline}까지)` : ''}`);
       const body = [
         '(목업) 안녕하세요, [소속] [이름]입니다.',
         '',
-        `${result.summary}`,
+        `${source.summary}`,
         ...(tasks.length ? ['', '해야 할 일', ...tasks] : []),
         '',
         '감사합니다.',
       ].join('\n');
-      return { subject: format === 'message' ? '' : `[안내] ${result.doc_type}`, body };
+      return { subject: format === 'message' ? '' : `[안내] ${source.docType}`, body };
     },
   };
 }
