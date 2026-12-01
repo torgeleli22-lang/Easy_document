@@ -172,10 +172,13 @@ export async function preparePdf(file: File): Promise<PreparedPdf> {
 }
 
 /** 결과 화면·보관함의 원본 칸에 보여줄 쪽 그림. 쪽 순서가 AI가 받은 그림 순서와 같아 위치 표시가 맞습니다 */
-export async function renderPdfPages(file: File): Promise<{ files: File[]; pages: number }> {
+export async function renderPdfPages(
+  file: File,
+  maxPages = MAX_PREVIEW_PAGES,
+): Promise<{ files: File[]; pages: number }> {
   const pdf = await openPdf(file);
   try {
-    const count = Math.min(pdf.numPages, MAX_PREVIEW_PAGES);
+    const count = Math.min(pdf.numPages, maxPages);
     const files: File[] = [];
     for (let index = 0; index < count; index += 1) {
       files.push(await renderPage(await pdf.getPage(index + 1), pageFileName(file, index), PREVIEW_LONG_EDGE));

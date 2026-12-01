@@ -13,7 +13,7 @@ export function SiteFooter() {
         <div className="site-footer__block">
           <h2 className="site-footer__title title">쉬운말</h2>
           <p className="site-footer__text">
-            어려운 문서를 쉬운 말로 풀고, 해야 할 일과 기한을 정리해 드립니다.
+            어려운 문서를 쉬운 말로 풀고, 궁금한 점은 문서에서 찾아 원문 그대로 보여 드립니다.
           </p>
         </div>
 
