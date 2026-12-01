@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   addQuestion,
+  askPassagesOf,
   deleteDocument,
   getDocument,
   markViewed,
+  sourcePassageId,
   updateDocument,
   useArchive,
   type SavedDocument,
@@ -53,6 +55,18 @@ export function ArchiveDetailPage() {
   }, [id]);
 
   const doc = documents?.find((item) => item.id === id);
+
+  // 보관함의 "여러 문서에 질문하기"에서 근거의 "원본에서 보기"로 들어오면(?p=p5) 원본에서 그 부분을 보여줍니다.
+  const [searchParams] = useSearchParams();
+  const deepLinked = useRef(false);
+  useEffect(() => {
+    const askId = searchParams.get('p');
+    if (deepLinked.current || !askId || !doc?.original) return;
+    const target = sourcePassageId(doc, askId);
+    if (!target) return;
+    deepLinked.current = true;
+    requestAnimationFrame(() => showInOriginal(target));
+  }, [doc, searchParams, showInOriginal]);
 
   if (missing) {
     return (
@@ -135,16 +149,22 @@ export function ArchiveDetailPage() {
         <AskPanel
           context={{
             docType: doc.docType,
-            // 원본을 보관했으면 원본 위치와 이어진 구간을, 아니면 보관한 풀이의 구간을 씁니다.
-            passages:
-              doc.sourcePassages ??
-              doc.passages.map((passage, index) => ({ id: `p${index + 1}`, text: passage.text, order: index + 1 })),
+            documents: [],
+            // 보관한(개인정보를 가린) 원문 구간으로 묻습니다.
+            passages: askPassagesOf(doc),
             tables: doc.tables ?? [],
             suggestions: [],
           }}
           turns={doc.questions ?? []}
           onAnswered={(turn) => void addQuestion(doc.id, turn)}
-          onSelect={doc.original && doc.sourcePassages ? showInOriginal : undefined}
+          onSelect={
+            doc.original && doc.sourcePassages
+              ? (askId) => {
+                  const target = sourcePassageId(doc, askId);
+                  if (target) showInOriginal(target);
+                }
+              : undefined
+          }
         />
       </section>
 

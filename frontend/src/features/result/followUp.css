@@ -55,19 +55,57 @@
   background: var(--color-danger-soft);
 }
 
-.ask__citations {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  margin: 0;
-  padding: var(--space-2) 0 0;
-  font-size: var(--font-size-sm);
-  list-style: none;
-  border-top: 1px solid var(--color-border);
+.ask__ai-label {
+  display: inline-block;
+  margin-right: var(--space-1);
+  padding: 0 var(--space-2);
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  color: var(--color-text-muted);
+  border: 1px solid var(--color-border-strong);
+  border-radius: 999px;
+  vertical-align: 0.1em;
 }
 
-.ask__quote {
+/* 찾은 원문: AI 글과 구분되게 흰 바탕의 인용으로 그대로 보여줍니다 */
+.ask__sources {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ask__source {
+  padding: var(--space-3);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-left: 4px solid var(--color-navy-700);
+  border-radius: var(--radius);
+}
+
+.ask__source-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-1);
+  font-size: var(--font-size-sm);
+  font-weight: 700;
   color: var(--color-text-muted);
+}
+
+.ask__source-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+
+.ask__source-text mark {
+  background: var(--color-seal-soft);
+  color: inherit;
 }
 
 .ask__suggestions {
@@ -156,7 +194,6 @@
 }
 
 .ask__link {
-  margin-left: var(--space-2);
   padding: 0;
   font: inherit;
   color: var(--color-accent);

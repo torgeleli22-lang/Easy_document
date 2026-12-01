@@ -135,3 +135,19 @@ test('질문 답·회신 초안도 작업 기록에 담았다가 그대로 돌�
   const draft = { subject: '제목', body: '본문' };
   assert.deepEqual(toView({ ...base, result: encodeJson(draft), resultType: 'draft' }, now), { status: 'done', draft });
 });
+
+test('여러 문서 질문: 문서 id가 붙은 구간 id와 문서 제목을 받는다', () => {
+  const parsed = parseAnalyzeRequest({
+    kind: 'question',
+    question: '이런 지침이 있었나?',
+    documents: [{ id: 'd1', title: '학자금 안내' }, { id: '../x', title: 'bad' }],
+    passages: [{ id: 'd1-p1', text: '본문' }, { id: 'd2-p3', text: '본문2' }],
+  });
+  assert.equal(parsed.kind, 'question');
+  if (parsed.kind !== 'question') return;
+  assert.deepEqual(parsed.documents, [{ id: 'd1', title: '학자금 안내' }]);
+  throwsCode(
+    () => parseAnalyzeRequest({ kind: 'question', question: 'q', passages: [{ id: 'd1-x', text: 'a' }] }),
+    'bad_request',
+  );
+});

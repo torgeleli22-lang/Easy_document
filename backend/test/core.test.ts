@@ -10,7 +10,7 @@ import {
   normalizeTranscribedPassages,
 } from '../src/core/validate';
 import { verifyEvidence } from '../src/core/verify';
-import { normalizeAnswer } from '../src/core/ask';
+import { NOT_FOUND_ANSWER, ORIGINAL_ONLY_ANSWER, normalizeAnswer } from '../src/core/ask';
 
 test('빈 줄로 문단을 나누고 순서대로 id를 붙인다', () => {
   const passages = splitIntoPassages('제1조 목적\n이 계약은…\n\n\n제2조 임금\r\n월 250만 원');
@@ -234,4 +234,28 @@ test('질문 답: 원문에 없는 근거는 빼고, 구간을 잘못 짚은 근
   assert.deepEqual(answer.follow_ups, ['a', 'b', 'c']);
   const missing = normalizeAnswer({ found: false, answer: '문서에 없어요', citations: [{ passage_id: 'p1', quote: '개편' }] }, passages);
   assert.deepEqual(missing.citations, []);
+});
+
+test('질문 답: 문서에 없는 숫자가 섞이면 AI 글을 버리고 원문만, 근거가 없으면 찾지 못함', () => {
+  const passages = [{ id: 'd1-p1', text: '결과보고서는 2026. 12. 10.(목)까지 제출. 지원금 600' }];
+  const ok = normalizeAnswer(
+    { found: true, answer: '2026년 12월 10일까지 내야 해요.', citations: [{ passage_id: 'd1-p1', quote: '2026. 12. 10.(목)까지' }] },
+    passages,
+  );
+  assert.equal(ok.answer, '2026년 12월 10일까지 내야 해요.');
+  const invented = normalizeAnswer(
+    { found: true, answer: '12월 15일까지 700원을 받아요.', citations: [{ passage_id: 'd1-p1', quote: '지원금 600' }] },
+    passages,
+  );
+  assert.equal(invented.answer, ORIGINAL_ONLY_ANSWER);
+  assert.equal(invented.citations.length, 1);
+  // 질문에 사용자가 적은 숫자는 괜찮음
+  const fromQuestion = normalizeAnswer(
+    { found: true, answer: '4구간은 600이에요.', citations: [{ passage_id: 'd1-p1', quote: '지원금 600' }] },
+    passages,
+    '4구간은 얼마?',
+  );
+  assert.equal(fromQuestion.answer, '4구간은 600이에요.');
+  const noProof = normalizeAnswer({ found: true, answer: '있어요.', citations: [{ passage_id: 'd1-p1', quote: '없는 구절' }] }, passages);
+  assert.deepEqual([noProof.found, noProof.answer], [false, NOT_FOUND_ANSWER]);
 });

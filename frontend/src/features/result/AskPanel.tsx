@@ -73,7 +73,11 @@ export function AskPanel({ context, turns, onAnswered, onSelect }: Props) {
     void ask(draft);
   };
 
-  const passageOrder = new Map(context.passages.map((passage) => [passage.id, passage.order]));
+  const passageById = new Map(context.passages.map((passage) => [passage.id, passage]));
+  const titleOf = (passageId: string) => {
+    const docId = passageId.includes('-') ? passageId.split('-')[0] : null;
+    return docId ? context.documents.find((doc) => doc.id === docId)?.title ?? null : null;
+  };
 
   return (
     <div className="ask">
@@ -84,25 +88,35 @@ export function AskPanel({ context, turns, onAnswered, onSelect }: Props) {
               <p className="ask__question">{turn.question}</p>
               <div className="ask__answer">
                 {!turn.answer.found && <span className="tag tag--neutral">문서에 없는 내용</span>}
-                <p>{turn.answer.answer}</p>
-                {turn.answer.citations.length > 0 ? (
-                  <ul className="ask__citations" aria-label="근거">
-                    {turn.answer.citations.map((citation) => (
-                      <li key={citation.passage_id}>
-                        <span className="ask__quote">“{citation.quote}”</span>
-                        {onSelect && (
-                          <button type="button" className="ask__link" onClick={() => onSelect(citation.passage_id)}>
-                            원문 보기
-                            {passageOrder.has(citation.passage_id) && ` (${passageOrder.get(citation.passage_id)}번째 부분)`}
-                          </button>
-                        )}
-                      </li>
-                    ))}
+                <p>
+                  <span className="ask__ai-label">AI 안내</span> {turn.answer.answer}
+                </p>
+                {turn.answer.citations.length > 0 && (
+                  <ul className="ask__sources" aria-label="찾은 원문">
+                    {turn.answer.citations.map((citation) => {
+                      const passage = passageById.get(citation.passage_id);
+                      const title = titleOf(citation.passage_id);
+                      return (
+                        <li key={citation.passage_id} className="ask__source">
+                          <p className="ask__source-head">
+                            <span>
+                              원문 그대로{title && ` · ${title}`}
+                              {passage && ` · ${passage.order}번째 부분`}
+                            </span>
+                            {onSelect && (
+                              <button type="button" className="ask__link" onClick={() => onSelect(citation.passage_id)}>
+                                원본에서 보기
+                              </button>
+                            )}
+                          </p>
+                          {/* AI가 고친 글이 아니라 보관한 원문을 그대로 보여주고, 근거 구절만 표시합니다 */}
+                          <blockquote className="ask__source-text">
+                            {passage ? <Highlighted text={passage.text} quote={citation.quote} /> : citation.quote}
+                          </blockquote>
+                        </li>
+                      );
+                    })}
                   </ul>
-                ) : (
-                  turn.answer.found && (
-                    <p className="note">근거 구절을 원문에서 확인하지 못했어요. 원본과 한 번 대조해 주세요.</p>
-                  )
                 )}
               </div>
             </li>
@@ -150,7 +164,7 @@ export function AskPanel({ context, turns, onAnswered, onSelect }: Props) {
           value={draft}
           maxLength={MAX_QUESTION_LENGTH}
           onChange={(event) => setDraft(event.target.value)}
-          placeholder="예: 4구간 학생은 개편 후 얼마 받아?"
+          placeholder={context.documents.length > 1 ? '예: 학교에 이런 지침이 있었나?' : '예: 제출해야 하는 서류가 뭐야?'}
           autoComplete="off"
         />
         <button type="submit" className="button button--primary" disabled={pending || !draft.trim()}>
@@ -158,9 +172,23 @@ export function AskPanel({ context, turns, onAnswered, onSelect }: Props) {
         </button>
       </form>
       <p className="note">
-        이 문서에 적힌 내용으로만 답하고, 답마다 원문 근거를 붙여요. 앞에서 주고받은 대화를 이어받아 답하고, 질문 내역은
-        보관함에 저장하면 문서와 함께 남아요. 질문할 때 문서 내용을 다시 보내지만 서버에는 저장하지 않아요.
+        문서에 적힌 내용만 찾아서 <strong>원문 그대로</strong> 보여 드려요. AI는 찾는 일과 말투를 다듬은 짧은 안내만
+        하고, 안내에 문서에 없는 숫자가 섞이면 안내를 빼고 원문만 보여 드려요. 앞의 대화를 이어받아 답하고, 질문할 때 문서
+        내용을 다시 보내지만 서버에는 저장하지 않아요.
       </p>
     </div>
+  );
+}
+
+/** 원문 안에서 근거 구절을 표시합니다. 띄어쓰기가 달라 못 찾으면 원문만 그대로 보여줍니다 */
+function Highlighted({ text, quote }: { text: string; quote: string }) {
+  const start = quote ? text.indexOf(quote) : -1;
+  if (start < 0) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, start)}
+      <mark>{quote}</mark>
+      {text.slice(start + quote.length)}
+    </>
   );
 }

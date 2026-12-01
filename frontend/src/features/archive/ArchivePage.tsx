@@ -11,6 +11,7 @@ import {
 } from '@/lib/archive';
 import { formatAgo, formatDate, toIso } from '@/lib/date';
 import { downloadBlob } from '@/lib/download';
+import { MultiAsk } from './MultiAsk';
 import './archive.css';
 
 type KindFilter = 'all' | 'deadline' | 'reference';
@@ -41,6 +42,10 @@ export function ArchivePage() {
   const [recent, setRecent] = useState<RecentFilter>('all');
   const [kind, setKind] = useState<KindFilter>('all');
   const [backupMessage, setBackupMessage] = useState('');
+  /** "질문에 포함"으로 고른 문서 id */
+  const [picked, setPicked] = useState<string[]>([]);
+  const togglePick = (id: string) =>
+    setPicked((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
   const fileRef = useRef<HTMLInputElement>(null);
 
   const results = useMemo(() => {
@@ -106,6 +111,13 @@ export function ArchivePage() {
         </div>
       </div>
 
+      {documents.length > 0 && (
+        <MultiAsk
+          selected={picked.map((id) => documents.find((doc) => doc.id === id)).filter((doc): doc is SavedDocument => Boolean(doc))}
+          all={documents}
+        />
+      )}
+
       {documents.length === 0 ? (
         <section className="card empty">
           <h2 className="card__title">아직 보관한 문서가 없어요</h2>
@@ -133,7 +145,13 @@ export function ArchivePage() {
           ) : (
             <ul className="archive__list">
               {results.map((doc) => (
-                <ArchiveCard key={doc.id} doc={doc} query={query} />
+                <ArchiveCard
+                  key={doc.id}
+                  doc={doc}
+                  query={query}
+                  picked={picked.includes(doc.id)}
+                  onTogglePick={() => togglePick(doc.id)}
+                />
               ))}
             </ul>
           )}
@@ -203,12 +221,26 @@ function FilterGroup<T extends string>({
   );
 }
 
-function ArchiveCard({ doc, query }: { doc: SavedDocument; query: string }) {
+function ArchiveCard({
+  doc,
+  query,
+  picked,
+  onTogglePick,
+}: {
+  doc: SavedDocument;
+  query: string;
+  picked: boolean;
+  onTogglePick: () => void;
+}) {
   const dated = doc.tasks.filter((task) => task.deadline);
   const snippet = query.trim() ? excerpt(doc, query) : null;
 
   return (
-    <li>
+    <li className={`archive-item${picked ? ' archive-item--picked' : ''}`}>
+      <label className="archive-item__pick">
+        <input type="checkbox" checked={picked} onChange={onTogglePick} />
+        질문에 포함
+      </label>
       <Link to={`/archive/${doc.id}`} className="archive-card">
         <div className="archive-card__head">
           <h3 className="archive-card__title">{doc.title}</h3>

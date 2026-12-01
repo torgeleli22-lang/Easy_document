@@ -16,11 +16,16 @@ const MAX_HINT_LENGTH = 40;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/** 질문할 때 함께 보내는 원문. 서버는 문서를 저장하지 않아서 화면이 결과의 원문 구간을 다시 보냅니다 */
+/**
+ * 질문할 때 함께 보내는 원문. 서버는 문서를 저장하지 않아서 화면이 원문 구간을 다시 보냅니다.
+ * 여러 문서에 묻는 경우 구간 id 앞에 문서 id가 붙습니다 (예: d2-p5).
+ */
 export interface QuestionRequest {
   kind: 'question';
   question: string;
   docType: string;
+  /** 여러 문서에 묻는 경우 문서 id와 제목 */
+  documents: { id: string; title: string }[];
   passages: { id: string; text: string }[];
   /** 분석 때 AI가 정리한 표. 꺼낸 글에서 흩어진 표 값을 바로잡는 참고용 */
   tables: SummaryTable[];
@@ -45,7 +50,9 @@ export interface ReplyRequest {
 export const isFollowUp = (request: JobRequest) => request.kind === 'question' || request.kind === 'reply';
 
 export const MAX_QUESTION_LENGTH = 300;
-const MAX_PASSAGES = 400;
+const MAX_PASSAGES = 600;
+const MAX_DOCUMENTS = 30;
+const PASSAGE_ID = /^(d\d{1,3}-)?p\d{1,4}$/;
 /** 같은 문서에 대해 주고받은 대화는 모두 보냅니다. 이 수는 지나치게 긴 요청을 막는 안전선입니다 */
 const MAX_HISTORY = 50;
 
@@ -124,7 +131,7 @@ function parseQuestion(body: Record<string, unknown>): QuestionRequest {
   const raw = Array.isArray(body.passages) ? body.passages : [];
   if (raw.length === 0 || raw.length > MAX_PASSAGES) throw bad();
   const passages = raw.map((item) => {
-    if (!isRecord(item) || typeof item.id !== 'string' || !/^p\d{1,4}$/.test(item.id) || typeof item.text !== 'string') {
+    if (!isRecord(item) || typeof item.id !== 'string' || !PASSAGE_ID.test(item.id) || typeof item.text !== 'string') {
       throw bad();
     }
     return { id: item.id, text: item.text };
@@ -134,9 +141,15 @@ function parseQuestion(body: Record<string, unknown>): QuestionRequest {
     throw new AnalysisError('too_large', '문서가 너무 길어서 질문할 수 없어요.');
   }
 
+  const documents = (Array.isArray(body.documents) ? body.documents : [])
+    .filter(isRecord)
+    .slice(0, MAX_DOCUMENTS)
+    .map((doc) => ({ id: clip(doc.id, 5), title: clip(doc.title, 100) }))
+    .filter((doc) => /^d\d{1,3}$/.test(doc.id));
+
   const tables: SummaryTable[] = (Array.isArray(body.tables) ? body.tables : [])
     .filter(isRecord)
-    .slice(0, 4)
+    .slice(0, 8)
     .map((table) => ({
       title: clip(table.title, 100),
       columns: (Array.isArray(table.columns) ? table.columns : []).slice(0, 8).map((cell) => clip(cell, 100)),
@@ -154,7 +167,7 @@ function parseQuestion(body: Record<string, unknown>): QuestionRequest {
     .map((turn) => ({ question: clip(turn.question, MAX_QUESTION_LENGTH), answer: clip(turn.answer, 1000) }))
     .filter((turn) => turn.question && turn.answer);
 
-  return { kind: 'question', question, docType: clip(body.doc_type, 80), passages, tables, history };
+  return { kind: 'question', question, docType: clip(body.doc_type, 80), documents, passages, tables, history };
 }
 
 const AUDIENCES: ReplyAudience[] = ['professor', 'colleague', 'student', 'external'];

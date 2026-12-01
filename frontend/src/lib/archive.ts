@@ -87,6 +87,8 @@ export interface SavedDocument {
 
 const DB_NAME = 'easy-document';
 const STORE = 'documents';
+/** 여러 문서(또는 보관함 전체)에 묻는 대화. 고른 문서 묶음마다 하나 */
+const CONVERSATIONS = 'conversations';
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
 /** IndexedDB를 못 쓰는 환경(일부 사생활 보호 모드)에서는 메모리에만 둡니다 */
@@ -96,9 +98,12 @@ function openDb(): Promise<IDBDatabase | null> {
   if (dbPromise) return dbPromise;
   dbPromise = new Promise((resolve) => {
     try {
-      const request = indexedDB.open(DB_NAME, 1);
+      // 2: 여러 문서에 묻는 대화 저장소 추가. 예전 판에서 올라와도 문서는 그대로 남습니다.
+      const request = indexedDB.open(DB_NAME, 2);
       request.onupgradeneeded = () => {
-        request.result.createObjectStore(STORE, { keyPath: 'id' });
+        const db = request.result;
+        if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'id' });
+        if (!db.objectStoreNames.contains(CONVERSATIONS)) db.createObjectStore(CONVERSATIONS, { keyPath: 'id' });
       };
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => resolve(null);
@@ -114,6 +119,7 @@ function openDb(): Promise<IDBDatabase | null> {
 function run<T>(
   mode: IDBTransactionMode,
   work: (store: IDBObjectStore) => IDBRequest<T>,
+  storeName: string = STORE,
 ): Promise<T> {
   return openDb().then(
     (db) =>
@@ -122,7 +128,7 @@ function run<T>(
           reject(new Error('no-db'));
           return;
         }
-        const request = work(db.transaction(STORE, mode).objectStore(STORE));
+        const request = work(db.transaction(storeName, mode).objectStore(storeName));
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
       }),
@@ -231,6 +237,82 @@ export async function originalFromInput(input: AnalysisInput): Promise<SavedOrig
     }),
   );
   return { kind: 'files', files };
+}
+
+/**
+ * 보관한 문서의 원문 구간을 질문용으로 (가린 글, id는 순서대로 p1, p2 …).
+ * 원본을 보관했으면 원본 위치와 이어진 구간(sourcePassages)이 같은 순서라서 sourcePassageId로 바꿀 수 있습니다.
+ */
+export function askPassagesOf(doc: SavedDocument): { id: string; text: string; order: number }[] {
+  return doc.passages.map((passage, index) => ({ id: `p${index + 1}`, text: passage.text, order: index + 1 }));
+}
+
+/** 질문용 구간 id(p3) → 원본 칸이 쓰는 구간 id. 원본을 보관하지 않았으면 null */
+export function sourcePassageId(doc: SavedDocument, askId: string): string | null {
+  const index = Number(askId.replace(/^.*p/, '')) - 1;
+  const ordered = [...(doc.sourcePassages ?? [])].sort((a, b) => a.order - b.order);
+  return ordered[index]?.id ?? null;
+}
+
+// ── 여러 문서에 묻는 대화 ────────────────────────────────
+
+export interface Conversation {
+  /** 고른 문서 묶음 (conversationKey) */
+  id: string;
+  docIds: string[];
+  turns: QaTurn[];
+  updatedAt: string;
+}
+
+const memoryConversations = new Map<string, Conversation>();
+
+/** 같은 문서들을 고르면 같은 대화가 이어지도록 묶음을 이름 짓습니다. 아무것도 고르지 않으면 보관함 전체 */
+export function conversationKey(docIds: string[]): string {
+  return docIds.length === 0 ? 'all' : `docs:${[...docIds].sort().join(',')}`;
+}
+
+export async function getConversation(id: string): Promise<Conversation | undefined> {
+  try {
+    return await run('readonly', (store) => store.get(id) as IDBRequest<Conversation | undefined>, CONVERSATIONS);
+  } catch {
+    return memoryConversations.get(id);
+  }
+}
+
+/** 대화에 질문 하나를 더합니다 (개인정보는 가려서) */
+export async function addConversationTurn(docIds: string[], turn: QaTurn): Promise<void> {
+  const id = conversationKey(docIds);
+  const current = await getConversation(id);
+  const next: Conversation = {
+    id,
+    docIds,
+    turns: [...(current?.turns ?? []), maskTurn(turn, (text) => maskPersonalInfo(text).text)],
+    updatedAt: new Date().toISOString(),
+  };
+  try {
+    await run('readwrite', (store) => store.put(next), CONVERSATIONS);
+  } catch {
+    memoryConversations.set(id, next);
+  }
+  notify();
+}
+
+/** 고른 문서 묶음의 대화를 읽고, 바뀌면 다시 읽는 훅 */
+export function useConversation(id: string): Conversation | null {
+  // 고른 문서를 바꾼 직후 이전 묶음의 대화가 잠깐 보이지 않도록, 읽어 온 묶음 id와 함께 둡니다.
+  const [loaded, setLoaded] = useState<{ id: string; value: Conversation | null } | null>(null);
+  const conversation = loaded?.id === id ? loaded.value : null;
+  useEffect(() => {
+    let alive = true;
+    const load = () => void getConversation(id).then((value) => alive && setLoaded({ id, value: value ?? null }));
+    load();
+    listeners.add(load);
+    return () => {
+      alive = false;
+      listeners.delete(load);
+    };
+  }, [id]);
+  return conversation;
 }
 
 /** 질문 내역에도 문서 속 개인정보가 옮겨 적힐 수 있어 다른 글 결과처럼 가립니다 */

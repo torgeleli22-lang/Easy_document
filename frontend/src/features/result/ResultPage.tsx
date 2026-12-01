@@ -133,6 +133,7 @@ export function ResultPage() {
 
   const askContext = {
     docType: result.doc_type,
+    documents: [],
     passages: result.passages,
     tables: result.tables ?? [],
     suggestions: result.suggested_questions ?? [],

@@ -59,7 +59,12 @@ export interface AnalysisClient {
 /** 질문할 때 함께 보내는 문서 정보. 결과 화면은 분석 결과에서, 보관함은 보관한 문서에서 만듭니다 */
 export interface AskContext {
   docType: string;
-  /** 원문 구간 (답의 근거가 가리키는 id) */
+  /**
+   * 여러 문서에 묻는 경우 문서 id(d1, d2 …)와 제목. 이때 구간 id는 "d2-p5"처럼 문서 id로 시작합니다.
+   * 문서 하나에 묻는 경우는 비웁니다.
+   */
+  documents: { id: string; title: string }[];
+  /** 원문 구간 (답의 근거가 가리키는 id). 답 아래에 이 글을 그대로 보여줍니다 */
   passages: { id: string; text: string; order: number }[];
   tables: SummaryTable[];
   /** 처음에 보여줄 추천 질문 */

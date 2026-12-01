@@ -11,6 +11,7 @@ import type {
 import { MAX_PDF_IMAGE_PAGES, PdfError, isPdfFile, preparePdf } from './pdf';
 import { locatePassages, type LocatedParagraph } from './pdfLayout';
 import { resizeImage } from './resizeImage';
+import { selectPassages } from './retrieve';
 
 /**
  * 실제 서버(API Gateway)에 연결하는 분석 클라이언트.
@@ -273,10 +274,12 @@ export function createHttpFollowUpClient(baseUrl: string): FollowUpClient {
             kind: 'question',
             question,
             doc_type: context.docType,
+            documents: context.documents,
+            // 문서가 길거나 여러 개면 질문(과 앞의 질문들)에 관련 있는 구간을 골라 보냅니다.
             // 위치 정보 등은 빼고 원문 구간의 id와 글만 보냅니다.
-            passages: [...context.passages]
-              .sort((a, b) => a.order - b.order)
-              .map((passage) => ({ id: passage.id, text: passage.text })),
+            passages: selectPassages(context.passages, [...history.map((turn) => turn.question), question].join(' ')).map(
+              (passage) => ({ id: passage.id, text: passage.text }),
+            ),
             tables: context.tables,
             // 같은 문서에 대한 대화는 모두 보내 앞의 질문을 이어받게 합니다.
             history,
