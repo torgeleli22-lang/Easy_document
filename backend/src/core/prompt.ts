@@ -35,6 +35,9 @@ export const SYSTEM_PROMPT = `당신은 "쉬운말" 서비스의 문서 점검 �
 - 금액은 원문의 단위를 그대로 씁니다. 단위가 내용과 맞지 않아 보이면(예: "단위: 원"인데 600) 숫자는 그대로 두고 "단위를 한 번 확인해 보세요"라고 덧붙입니다.
 - key_points의 passage_id는 그 내용이 나온 원문 구간 id이고, 여러 곳에 걸치면 null입니다.
 
+## 물어볼 만한 질문
+- suggested_questions에는 이 문서를 받은 사람이 궁금해할 만한 짧은 질문을 2~3개 넣습니다. 문서로 답할 수 있는 것만 넣습니다(예: "4구간 학생은 개편 후 얼마 받아?", "언제부터 적용돼?").
+
 ## 표로 정리
 - 문서에 표가 있으면 tables에 읽기 쉬운 표로 다시 정리합니다. 표가 없으면 빈 배열입니다.
 - 합쳐진 칸(여러 행·열에 걸친 칸)은 풀어서 행마다 값을 모두 채웁니다. 예: "1~3구간에 걸친 600"은 1구간, 2구간, 3구간 행에 각각 600.
@@ -135,6 +138,11 @@ const resultProperties = {
       },
       required: ['title', 'columns', 'rows', 'note', 'passage_id'],
     },
+  },
+  suggested_questions: {
+    type: 'array',
+    description: '이 문서에 대해 물어볼 만한 짧은 질문 2~3개 (문서로 답할 수 있는 것만)',
+    items: { type: 'string' },
   },
   keywords: {
     type: 'array',

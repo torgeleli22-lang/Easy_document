@@ -1,5 +1,5 @@
 import type { AnalysisResult, DocTypeCandidate } from '@shared/schemas/result';
-import type { AnalysisClient, AnalysisEvent, AnalysisInput } from './analysisClient';
+import type { AnalysisClient, AnalysisEvent, AnalysisInput, FollowUpClient } from './analysisClient';
 import {
   laborContractResult,
   laborContractNarration,
@@ -235,4 +235,55 @@ function fitMockToInput(result: AnalysisResult, input: AnalysisInput): AnalysisR
   }
 
   return result;
+}
+
+/** 체험판에서 질문하기·회신 초안이 어떻게 보이는지 확인하기 위한 목업 */
+export function createMockFollowUpClient(): FollowUpClient {
+  const wait = (signal: AbortSignal) =>
+    new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(resolve, 900);
+      signal.addEventListener('abort', () => {
+        clearTimeout(timer);
+        reject(new DOMException('aborted', 'AbortError'));
+      });
+    });
+
+  return {
+    async ask({ result, question }, signal) {
+      await wait(signal);
+      // 질문의 낱말이 가장 많이 들어 있는 구간을 근거로 고릅니다.
+      const words = question.match(/[가-힣A-Za-z0-9]{2,}/g) ?? [];
+      const scored = result.passages
+        .map((passage) => ({ passage, score: words.filter((word) => passage.text.includes(word)).length }))
+        .sort((a, b) => b.score - a.score);
+      const best = scored[0]?.score ? scored[0].passage : null;
+      if (!best) {
+        return {
+          found: false,
+          answer: '(목업) 문서에서 관련된 내용을 찾지 못했어요. 문서를 보낸 곳에 확인해 보세요.',
+          citations: [],
+          follow_ups: result.suggested_questions?.slice(0, 2) ?? [],
+        };
+      }
+      return {
+        found: true,
+        answer: `(목업) 실제 서버에서는 AI가 이 부분을 읽고 답해요. 관련 내용: ${best.easy ?? best.text.slice(0, 60)}`,
+        citations: [{ passage_id: best.id, quote: best.text.slice(0, 30) }],
+        follow_ups: result.suggested_questions?.slice(0, 2) ?? [],
+      };
+    },
+    async draftReply({ result, format }, signal) {
+      await wait(signal);
+      const tasks = result.tasks.map((task) => `- ${task.action}${task.deadline ? ` (${task.deadline}까지)` : ''}`);
+      const body = [
+        '(목업) 안녕하세요, [소속] [이름]입니다.',
+        '',
+        `${result.summary}`,
+        ...(tasks.length ? ['', '해야 할 일', ...tasks] : []),
+        '',
+        '감사합니다.',
+      ].join('\n');
+      return { subject: format === 'message' ? '' : `[안내] ${result.doc_type}`, body };
+    },
+  };
 }

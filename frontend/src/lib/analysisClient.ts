@@ -1,4 +1,12 @@
-import type { AnalysisResult, Category, DocTypeCandidate } from '@shared/schemas/result';
+import type {
+  AnalysisResult,
+  Category,
+  DocTypeCandidate,
+  QuestionAnswer,
+  ReplyAudience,
+  ReplyDraft,
+  ReplyFormat,
+} from '@shared/schemas/result';
 
 /**
  * 분석 클라이언트 인터페이스.
@@ -43,4 +51,31 @@ export interface AnalysisClient {
   ): Promise<void>;
   /** 사용자가 화면을 떠나거나 종료를 누르면 호출 */
   cancel(): void;
+}
+
+// ── 문서에 질문하기 · 회신 초안 ─────────────────────────
+
+export interface AskInput {
+  /** 분석 결과 전체. 원문 구간·정리된 표·문서 종류를 여기서 꺼내 보냅니다 */
+  result: AnalysisResult;
+  question: string;
+  /** 앞서 주고받은 질문과 답 (최근 것부터 몇 개만 보냅니다) */
+  history: { question: string; answer: string }[];
+}
+
+export interface DraftInput {
+  result: AnalysisResult;
+  audience: ReplyAudience;
+  format: ReplyFormat;
+  /** 덧붙일 요청 (선택) */
+  note: string;
+}
+
+/**
+ * 분석이 끝난 뒤의 짧은 요청들. 서버는 문서를 저장하지 않으므로 화면이 결과를 함께 보냅니다.
+ * 실패하면 화면에 그대로 보여줄 쉬운 말 메시지를 담은 Error를 던집니다.
+ */
+export interface FollowUpClient {
+  ask(input: AskInput, signal: AbortSignal): Promise<QuestionAnswer>;
+  draftReply(input: DraftInput, signal: AbortSignal): Promise<ReplyDraft>;
 }

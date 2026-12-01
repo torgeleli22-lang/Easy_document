@@ -1,3 +1,4 @@
+import type { ReplyAudience, ReplyFormat, SummaryTable } from '../../../shared/schemas/result';
 import { AnalysisError } from './errors';
 import { MAX_IMAGES } from './uploads';
 
@@ -15,7 +16,41 @@ const MAX_HINT_LENGTH = 40;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+/** 질문할 때 함께 보내는 원문. 서버는 문서를 저장하지 않아서 화면이 결과의 원문 구간을 다시 보냅니다 */
+export interface QuestionRequest {
+  kind: 'question';
+  question: string;
+  docType: string;
+  passages: { id: string; text: string }[];
+  /** 분석 때 AI가 정리한 표. 꺼낸 글에서 흩어진 표 값을 바로잡는 참고용 */
+  tables: SummaryTable[];
+  /** 앞서 주고받은 질문과 답 (최근 몇 개만) */
+  history: { question: string; answer: string }[];
+}
+
+/** 회신·전달 글 초안. 원문 대신 분석 결과(요약·핵심·할 일)만 보내 입력을 작게 합니다 */
+export interface ReplyRequest {
+  kind: 'reply';
+  docType: string;
+  summary: string;
+  keyPoints: string[];
+  tasks: { action: string; deadline: string | null }[];
+  audience: ReplyAudience;
+  format: ReplyFormat;
+  /** 사용자가 덧붙인 요청 (예: "다음 주 회의 때 논의하자고 덧붙여 줘") */
+  note: string;
+}
+
+/** 질문과 회신 초안은 분석과 따로 하루 상한을 셉니다 */
+export const isFollowUp = (request: JobRequest) => request.kind === 'question' || request.kind === 'reply';
+
+export const MAX_QUESTION_LENGTH = 300;
+const MAX_PASSAGES = 400;
+const MAX_HISTORY = 4;
+
 export type JobRequest = (
+  | QuestionRequest
+  | ReplyRequest
   | { kind: 'text'; text: string }
   | { kind: 'images'; uploadId: string; count: number }
   /** PDF: 브라우저가 꺼낸 글(원문) + 표가 있는 쪽의 그림(참고용). pages는 그림마다 몇 쪽인지 */
@@ -64,5 +99,85 @@ export function parseAnalyzeRequest(body: Record<string, unknown>): JobRequest {
     return { kind: 'pdf', text: text(), ...files, pages: pages as number[], ...extra };
   }
 
+  if (body.kind === 'question') return parseQuestion(body);
+  if (body.kind === 'reply') return parseReply(body);
+
   throw new AnalysisError('bad_request', '요청 형식이 올바르지 않아요.');
+}
+
+// ── 질문·회신 ────────────────────────────────────────────
+
+const bad = () => new AnalysisError('bad_request', '요청 형식이 올바르지 않아요.');
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+/** 글자열로 바꾸고 길이를 묶습니다. 프롬프트에 그대로 들어가므로 지나치게 긴 값은 자릅니다 */
+const clip = (value: unknown, max: number) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
+
+function parseQuestion(body: Record<string, unknown>): QuestionRequest {
+  const question = clip(body.question, MAX_QUESTION_LENGTH + 1);
+  if (!question) throw new AnalysisError('bad_request', '질문을 적어 주세요.');
+  if (question.length > MAX_QUESTION_LENGTH) {
+    throw new AnalysisError('too_large', `질문은 ${MAX_QUESTION_LENGTH}자까지 적을 수 있어요.`);
+  }
+
+  const raw = Array.isArray(body.passages) ? body.passages : [];
+  if (raw.length === 0 || raw.length > MAX_PASSAGES) throw bad();
+  const passages = raw.map((item) => {
+    if (!isRecord(item) || typeof item.id !== 'string' || !/^p\d{1,4}$/.test(item.id) || typeof item.text !== 'string') {
+      throw bad();
+    }
+    return { id: item.id, text: item.text };
+  });
+  const total = passages.reduce((sum, passage) => sum + passage.text.length, 0);
+  if (total > MAX_TEXT_LENGTH * 1.5) {
+    throw new AnalysisError('too_large', '문서가 너무 길어서 질문할 수 없어요.');
+  }
+
+  const tables: SummaryTable[] = (Array.isArray(body.tables) ? body.tables : [])
+    .filter(isRecord)
+    .slice(0, 4)
+    .map((table) => ({
+      title: clip(table.title, 100),
+      columns: (Array.isArray(table.columns) ? table.columns : []).slice(0, 8).map((cell) => clip(cell, 100)),
+      rows: (Array.isArray(table.rows) ? table.rows : [])
+        .filter(Array.isArray)
+        .slice(0, 30)
+        .map((row: unknown[]) => row.slice(0, 8).map((cell) => clip(cell, 200))),
+      note: clip(table.note, 200),
+      passage_id: null,
+    }));
+
+  const history = (Array.isArray(body.history) ? body.history : [])
+    .filter(isRecord)
+    .slice(-MAX_HISTORY)
+    .map((turn) => ({ question: clip(turn.question, MAX_QUESTION_LENGTH), answer: clip(turn.answer, 1000) }))
+    .filter((turn) => turn.question && turn.answer);
+
+  return { kind: 'question', question, docType: clip(body.doc_type, 80), passages, tables, history };
+}
+
+const AUDIENCES: ReplyAudience[] = ['professor', 'colleague', 'student', 'external'];
+const FORMATS: ReplyFormat[] = ['email', 'message', 'official'];
+
+function parseReply(body: Record<string, unknown>): ReplyRequest {
+  const summary = clip(body.summary, 1000);
+  if (!summary) throw bad();
+  if (!AUDIENCES.includes(body.audience as ReplyAudience) || !FORMATS.includes(body.format as ReplyFormat)) throw bad();
+  return {
+    kind: 'reply',
+    docType: clip(body.doc_type, 80),
+    summary,
+    keyPoints: (Array.isArray(body.key_points) ? body.key_points : []).slice(0, 8).map((point) => clip(point, 300)).filter(Boolean),
+    tasks: (Array.isArray(body.tasks) ? body.tasks : [])
+      .filter(isRecord)
+      .slice(0, 10)
+      .map((task) => ({
+        action: clip(task.action, 200),
+        deadline: typeof task.deadline === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(task.deadline) ? task.deadline : null,
+      }))
+      .filter((task) => task.action),
+    audience: body.audience as ReplyAudience,
+    format: body.format as ReplyFormat,
+    note: clip(body.note, 300),
+  };
 }

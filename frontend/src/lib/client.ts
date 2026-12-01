@@ -1,6 +1,6 @@
-import type { AnalysisClient } from './analysisClient';
-import { createHttpAnalysisClient } from './httpClient';
-import { createMockAnalysisClient } from './mockClient';
+import type { AnalysisClient, FollowUpClient } from './analysisClient';
+import { createHttpAnalysisClient, createHttpFollowUpClient } from './httpClient';
+import { createMockAnalysisClient, createMockFollowUpClient } from './mockClient';
 
 /**
  * 화면이 쓸 분석 클라이언트를 고르는 단 한 곳.
@@ -16,4 +16,9 @@ export const isMockMode = !apiUrl || import.meta.env.VITE_USE_MOCK === 'true';
 
 export function createAnalysisClient(): AnalysisClient {
   return isMockMode ? createMockAnalysisClient() : createHttpAnalysisClient(apiUrl!);
+}
+
+/** 문서에 질문하기·회신 초안용 클라이언트 */
+export function createFollowUpClient(): FollowUpClient {
+  return isMockMode ? createMockFollowUpClient() : createHttpFollowUpClient(apiUrl!);
 }

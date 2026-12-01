@@ -3,11 +3,12 @@ import { InvokeCommand, LambdaClient } from '@aws-sdk/client-lambda';
 import type { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { AnalysisError } from '../core/errors';
 import { createJob, finishJob, reserveDailySlot } from '../core/jobs';
-import { parseAnalyzeRequest } from '../core/requests';
+import { isFollowUp, parseAnalyzeRequest } from '../core/requests';
 import { env, handle, parseBody } from '../http';
 
 /**
- * POST /analyses — 분석을 접수합니다.
+ * POST /analyses — 분석을 접수합니다. 문서에 질문하기와 회신 초안도 같은 길로 접수합니다
+ * (새 경로·Lambda 없이 같은 접수·작업자·조회를 씀).
  *
  * 형식을 검사하고, 하루 분석 상한을 확인한 뒤, 작업을 만들고 작업자 Lambda를 비동기로 부릅니다.
  * 비동기 호출은 "맡겼다"는 답만 받고 바로 돌아오므로, 분석이 1~2분 걸려도 접수는 즉시 끝납니다.
@@ -21,7 +22,12 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
     const table = env('TABLE_NAME');
     const now = Date.now();
 
-    await reserveDailySlot(table, Number(process.env.DAILY_ANALYSIS_LIMIT ?? 0), now);
+    // 질문·회신은 짧은 출력이라 분석보다 훨씬 싸서 상한을 따로, 넉넉히 둡니다.
+    if (isFollowUp(request)) {
+      await reserveDailySlot(table, Number(process.env.DAILY_QUESTION_LIMIT ?? 300), now, 'questions');
+    } else {
+      await reserveDailySlot(table, Number(process.env.DAILY_ANALYSIS_LIMIT ?? 0), now);
+    }
 
     const id = randomUUID();
     await createJob(table, id, now);

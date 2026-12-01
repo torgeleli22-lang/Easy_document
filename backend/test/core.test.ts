@@ -10,6 +10,7 @@ import {
   normalizeTranscribedPassages,
 } from '../src/core/validate';
 import { verifyEvidence } from '../src/core/verify';
+import { normalizeAnswer } from '../src/core/ask';
 
 test('빈 줄로 문단을 나누고 순서대로 id를 붙인다', () => {
   const passages = splitIntoPassages('제1조 목적\n이 계약은…\n\n\n제2조 임금\r\n월 250만 원');
@@ -209,4 +210,28 @@ test('핵심 정리·표가 없는 구간을 가리키면 연결만 끊는다', 
   );
   assert.equal(result.key_points?.[0].passage_id, null);
   assert.equal(result.tables?.[0].passage_id, 'p1');
+});
+
+test('질문 답: 원문에 없는 근거는 빼고, 구간을 잘못 짚은 근거는 고친다', () => {
+  const passages = [
+    { id: 'p1', text: '가. 개편 내용: 10개 구간 → 5개 구간' },
+    { id: 'p2', text: '현행 | 1유형 | 600 | 440' },
+  ];
+  const answer = normalizeAnswer(
+    {
+      found: true,
+      answer: '440이에요',
+      citations: [
+        { passage_id: 'p1', quote: '1유형 | 600 | 440' },
+        { passage_id: 'p2', quote: '지어낸 구절' },
+        { passage_id: 'p2', quote: '600 | 440' },
+      ],
+      follow_ups: ['a', '', 'b', 'c', 'd'],
+    },
+    passages,
+  );
+  assert.deepEqual(answer.citations, [{ passage_id: 'p2', quote: '1유형 | 600 | 440' }]);
+  assert.deepEqual(answer.follow_ups, ['a', 'b', 'c']);
+  const missing = normalizeAnswer({ found: false, answer: '문서에 없어요', citations: [{ passage_id: 'p1', quote: '개편' }] }, passages);
+  assert.deepEqual(missing.citations, []);
 });

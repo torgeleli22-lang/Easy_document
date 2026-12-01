@@ -1,5 +1,13 @@
-import type { AnalysisResult } from '@shared/schemas/result';
-import type { AnalysisClient, AnalysisEvent, AnalysisInput, AnalyzeOptions } from './analysisClient';
+import type { AnalysisResult, QuestionAnswer, ReplyDraft } from '@shared/schemas/result';
+import type {
+  AnalysisClient,
+  AnalysisEvent,
+  AnalysisInput,
+  AnalyzeOptions,
+  AskInput,
+  DraftInput,
+  FollowUpClient,
+} from './analysisClient';
 import { MAX_PDF_IMAGE_PAGES, PdfError, isPdfFile, preparePdf } from './pdf';
 import { locatePassages, type LocatedParagraph } from './pdfLayout';
 import { resizeImage } from './resizeImage';
@@ -26,6 +34,8 @@ const POLL_TIMEOUT_MS = 5 * 60 * 1000;
 interface JobView {
   status: 'queued' | 'running' | 'done' | 'failed';
   result?: AnalysisResult;
+  answer?: QuestionAnswer;
+  draft?: ReplyDraft;
   error?: { code: string; message: string };
 }
 
@@ -47,9 +57,9 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 /** 서버가 보낸 오류 메시지는 쉬운 말로 되어 있어 화면에 그대로 씁니다 */
 class ServerError extends Error {}
 
-export function createHttpAnalysisClient(baseUrl: string): AnalysisClient {
+/** 서버 요청과 결과 찾아가기. 분석과 질문·회신이 함께 씁니다 */
+function createApi(baseUrl: string) {
   const root = baseUrl.replace(/\/+$/, '');
-  let controller: AbortController | null = null;
 
   async function request<T>(path: string, signal: AbortSignal, body?: unknown): Promise<T> {
     const response = await fetch(`${root}${path}`, {
@@ -67,6 +77,43 @@ export function createHttpAnalysisClient(baseUrl: string): AnalysisClient {
     }
     return data as T;
   }
+
+  /** 결과 조회. 2초마다 묻고, 5분이 넘으면 포기합니다. 끝난 작업 기록을 그대로 돌려줍니다 */
+  async function waitForJob(
+    id: string,
+    signal: AbortSignal,
+    onStatus?: (status: 'queued' | 'running') => void,
+  ): Promise<JobView> {
+    const deadline = Date.now() + POLL_TIMEOUT_MS;
+    let last: string | null = null;
+
+    while (Date.now() < deadline) {
+      const job = await request<JobView>(`/analyses/${encodeURIComponent(id)}`, signal);
+      if (job.status === 'done') return job;
+      if (job.status === 'failed') {
+        throw new ServerError(job.error?.message ?? '점검 중 문제가 생겼어요. 다시 시도해 주세요.');
+      }
+      if (job.status !== last && (job.status === 'queued' || job.status === 'running')) {
+        last = job.status;
+        onStatus?.(job.status);
+      }
+      await sleep(POLL_INTERVAL_MS, signal);
+    }
+    throw new ServerError('점검이 너무 오래 걸리고 있어요. 잠시 뒤에 다시 시도해 주세요.');
+  }
+
+  /** 접수하고 끝날 때까지 기다립니다 */
+  async function submit(body: unknown, signal: AbortSignal, onStatus?: (status: 'queued' | 'running') => void) {
+    const { id } = await request<{ id: string }>('/analyses', signal, body);
+    return waitForJob(id, signal, onStatus);
+  }
+
+  return { request, submit };
+}
+
+export function createHttpAnalysisClient(baseUrl: string): AnalysisClient {
+  const { request, submit } = createApi(baseUrl);
+  let controller: AbortController | null = null;
 
   async function uploadImages(files: File[], signal: AbortSignal) {
     const images = await Promise.all(files.map(resizeImage));
@@ -86,30 +133,6 @@ export function createHttpAnalysisClient(baseUrl: string): AnalysisClient {
     );
 
     return { uploadId, count: images.length };
-  }
-
-  /** 결과 조회. 2초마다 묻고, 5분이 넘으면 포기합니다 */
-  async function waitForResult(
-    id: string,
-    signal: AbortSignal,
-    onStatus: (status: 'queued' | 'running') => void,
-  ): Promise<AnalysisResult> {
-    const deadline = Date.now() + POLL_TIMEOUT_MS;
-    let last: string | null = null;
-
-    while (Date.now() < deadline) {
-      const job = await request<JobView>(`/analyses/${encodeURIComponent(id)}`, signal);
-      if (job.status === 'done' && job.result) return job.result;
-      if (job.status === 'failed') {
-        throw new ServerError(job.error?.message ?? '점검 중 문제가 생겼어요. 다시 시도해 주세요.');
-      }
-      if (job.status !== last && (job.status === 'queued' || job.status === 'running')) {
-        last = job.status;
-        onStatus(job.status);
-      }
-      await sleep(POLL_INTERVAL_MS, signal);
-    }
-    throw new ServerError('점검이 너무 오래 걸리고 있어요. 잠시 뒤에 다시 시도해 주세요.');
   }
 
   return {
@@ -191,8 +214,7 @@ export function createHttpAnalysisClient(baseUrl: string): AnalysisClient {
         if (options?.docTypeHint) body.doc_type_hint = options.docTypeHint.doc_type;
 
         // 접수하고 번호(id)를 받은 뒤, 끝날 때까지 결과를 찾아갑니다.
-        const { id } = await request<{ id: string }>('/analyses', signal, body);
-        const received = await waitForResult(id, signal, (status) =>
+        const job = await submit(body, signal, (status) =>
           emit(
             status === 'queued'
               ? { type: 'progress', stage: 'classifying', message: '접수했어요. 차례를 기다리고 있어요' }
@@ -200,6 +222,8 @@ export function createHttpAnalysisClient(baseUrl: string): AnalysisClient {
           ),
         );
 
+        if (!job.result) throw new ServerError('점검 결과를 받지 못했어요. 다시 시도해 주세요.');
+        const received = job.result;
         // PDF 글로 보냈으면 원문 구간에 PDF 속 위치를 붙여 원본 칸에 표시되게 합니다.
         const result = pdfParagraphs
           ? { ...received, passages: locatePassages(received.passages, pdfParagraphs) }
@@ -225,5 +249,62 @@ export function createHttpAnalysisClient(baseUrl: string): AnalysisClient {
         });
       }
     },
+  };
+}
+
+/** 앞서 주고받은 질문 중 최근 몇 개만 보냅니다 (입력 비용을 묶기 위해) */
+const HISTORY_TURNS = 3;
+
+export function createHttpFollowUpClient(baseUrl: string): FollowUpClient {
+  const { submit } = createApi(baseUrl);
+
+  /** 실패 메시지를 화면에 그대로 보여줄 수 있게 바꿉니다 */
+  const guard = async <T>(task: () => Promise<T>): Promise<T> => {
+    try {
+      return await task();
+    } catch (error) {
+      if (error instanceof ServerError || (error instanceof DOMException && error.name === 'AbortError')) throw error;
+      throw new ServerError('서버에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.');
+    }
+  };
+
+  return {
+    ask: ({ result, question, history }: AskInput, signal) =>
+      guard(async () => {
+        const job = await submit(
+          {
+            kind: 'question',
+            question,
+            doc_type: result.doc_type,
+            // 위치 정보 등은 빼고 원문 구간의 id와 글만 보냅니다.
+            passages: [...result.passages]
+              .sort((a, b) => a.order - b.order)
+              .map((passage) => ({ id: passage.id, text: passage.text })),
+            tables: result.tables ?? [],
+            history: history.slice(-HISTORY_TURNS),
+          },
+          signal,
+        );
+        if (!job.answer) throw new ServerError('답을 받지 못했어요. 다시 시도해 주세요.');
+        return job.answer;
+      }),
+    draftReply: ({ result, audience, format, note }: DraftInput, signal) =>
+      guard(async () => {
+        const job = await submit(
+          {
+            kind: 'reply',
+            doc_type: result.doc_type,
+            summary: result.summary,
+            key_points: (result.key_points ?? []).map((point) => point.text),
+            tasks: result.tasks.map((task) => ({ action: task.action, deadline: task.deadline })),
+            audience,
+            format,
+            note,
+          },
+          signal,
+        );
+        if (!job.draft) throw new ServerError('초안을 받지 못했어요. 다시 시도해 주세요.');
+        return job.draft;
+      }),
   };
 }

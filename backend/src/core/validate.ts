@@ -176,6 +176,11 @@ export function normalizeResult(raw: unknown): ModelResult {
     summary,
     key_points: normalizeKeyPoints(raw.key_points),
     tables: normalizeTables(raw.tables),
+    suggested_questions: [
+      ...new Set((Array.isArray(raw.suggested_questions) ? raw.suggested_questions : []).map(str).filter(Boolean)),
+    ]
+      .filter((question) => question.length <= 80)
+      .slice(0, 3),
     keywords,
     tasks,
     terms,

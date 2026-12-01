@@ -6,6 +6,8 @@ import { ReportSection } from './ReportSection';
 import { SummaryCard } from './cards/SummaryCard';
 import { KeyPointsCard } from './cards/KeyPointsCard';
 import { SummaryTablesCard } from './cards/SummaryTablesCard';
+import { AskPanel } from './AskPanel';
+import { ReplyPanel } from './ReplyPanel';
 import { TasksCard } from './cards/TasksCard';
 import { TermsCard } from './cards/TermsCard';
 import { WarningsCard } from './cards/WarningsCard';
@@ -228,6 +230,10 @@ export function ResultPage() {
             {keyPoints.length > 0 && <KeyPointsCard points={keyPoints} onSelect={handleSelect} />}
           </ReportSection>
 
+          <ReportSection number={nextNumber()} title="문서에 질문하기">
+            <AskPanel result={result} onSelect={handleSelect} />
+          </ReportSection>
+
           {tables.length > 0 && (
             <ReportSection number={nextNumber()} title="표로 정리" count={`${tables.length}개`}>
               <p className="note">
@@ -271,6 +277,13 @@ export function ResultPage() {
               {general.terms.length > 0 && <TermsCard terms={general.terms} />}
             </ReportSection>
           )}
+
+          <ReportSection number={nextNumber()} title="전달·회신 글 만들기">
+            <p className="note">
+              이 문서 내용을 교수님·학생·기관에 알리거나 회신할 글의 초안을 만들어요. 받는 사람과 형식을 고르세요.
+            </p>
+            <ReplyPanel result={result} />
+          </ReportSection>
 
           <ReportSection number={nextNumber()} title="알아두실 점">
             <DisclaimerCard

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { AnalysisResult } from '../../shared/schemas/result';
 import { AnalysisError } from '../src/core/errors';
-import { STALE_AFTER_MS, decodeResult, encodeResult, seoulDate, toView, type JobRecord } from '../src/core/jobs';
+import { STALE_AFTER_MS, decodeResult, encodeJson, encodeResult, seoulDate, toView, type JobRecord } from '../src/core/jobs';
 import { MAX_TEXT_LENGTH, parseAnalyzeRequest } from '../src/core/requests';
 
 const result: AnalysisResult = {
@@ -86,4 +86,52 @@ test('PDF 요청: 글과 그림 쪽 정보가 맞아야 받는다', () => {
   throwsCode(() => parseAnalyzeRequest({ kind: 'pdf', text: '본문', uploadId, count: 2, pages: [1] }), 'bad_request');
   throwsCode(() => parseAnalyzeRequest({ kind: 'pdf', text: '본문', uploadId, count: 1, pages: [0] }), 'bad_request');
   throwsCode(() => parseAnalyzeRequest({ kind: 'pdf', text: ' ', uploadId, count: 1, pages: [1] }), 'bad_request');
+});
+
+test('질문 요청: 질문·원문 구간을 확인하고 표·이전 대화는 다듬는다', () => {
+  const passages = [{ id: 'p1', text: '1~3구간 600' }];
+  const parsed = parseAnalyzeRequest({
+    kind: 'question',
+    question: ' 4구간은 얼마? ',
+    doc_type: '안내문',
+    passages,
+    tables: [{ title: '표', columns: ['a', 'b'], rows: [['1', '2']], note: '', passage_id: 'p1' }],
+    history: [{ question: 'q', answer: 'a' }, { question: '', answer: 'x' }],
+  });
+  assert.equal(parsed.kind, 'question');
+  if (parsed.kind !== 'question') return;
+  assert.equal(parsed.question, '4구간은 얼마?');
+  assert.equal(parsed.tables[0].passage_id, null);
+  assert.equal(parsed.history.length, 1);
+  throwsCode(() => parseAnalyzeRequest({ kind: 'question', question: ' ', passages }), 'bad_request');
+  throwsCode(() => parseAnalyzeRequest({ kind: 'question', question: 'a'.repeat(301), passages }), 'too_large');
+  throwsCode(() => parseAnalyzeRequest({ kind: 'question', question: 'q', passages: [{ id: '../x', text: 'a' }] }), 'bad_request');
+  throwsCode(() => parseAnalyzeRequest({ kind: 'question', question: 'q', passages: [] }), 'bad_request');
+});
+
+test('회신 요청: 받는 사람·형식은 정해진 값만, 날짜는 YYYY-MM-DD만 남긴다', () => {
+  const parsed = parseAnalyzeRequest({
+    kind: 'reply',
+    summary: '요약',
+    audience: 'professor',
+    format: 'email',
+    tasks: [{ action: '제출', deadline: '2026-12-10' }, { action: '확인', deadline: '내일' }],
+  });
+  assert.equal(parsed.kind, 'reply');
+  if (parsed.kind !== 'reply') return;
+  assert.deepEqual(parsed.tasks, [
+    { action: '제출', deadline: '2026-12-10' },
+    { action: '확인', deadline: null },
+  ]);
+  throwsCode(() => parseAnalyzeRequest({ kind: 'reply', summary: '요약', audience: 'boss', format: 'email' }), 'bad_request');
+  throwsCode(() => parseAnalyzeRequest({ kind: 'reply', summary: '', audience: 'student', format: 'email' }), 'bad_request');
+});
+
+test('질문 답·회신 초안도 작업 기록에 담았다가 그대로 돌려준다', () => {
+  const now = 1_800_000_000_000;
+  const base: JobRecord = { id: 'x', status: 'done', createdAt: now, updatedAt: now };
+  const answer = { found: true, answer: '440이에요', citations: [{ passage_id: 'p1', quote: '440' }], follow_ups: [] };
+  assert.deepEqual(toView({ ...base, result: encodeJson(answer), resultType: 'answer' }, now), { status: 'done', answer });
+  const draft = { subject: '제목', body: '본문' };
+  assert.deepEqual(toView({ ...base, result: encodeJson(draft), resultType: 'draft' }, now), { status: 'done', draft });
 });
