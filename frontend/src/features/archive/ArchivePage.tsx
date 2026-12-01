@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   excerpt,
   exportBackup,
@@ -143,10 +143,11 @@ export function ArchivePage() {
               찾는 문서가 없어요. 다른 낱말로 찾아보거나 기간을 넓혀 보세요.
             </p>
           ) : (
-            <ul className="archive__list">
-              {results.map((doc) => (
+            <ul className="folder-shelf">
+              {results.map((doc, index) => (
                 <ArchiveCard
                   key={doc.id}
+                  index={index}
                   doc={doc}
                   query={query}
                   picked={picked.includes(doc.id)}
@@ -221,52 +222,118 @@ function FilterGroup<T extends string>({
   );
 }
 
+/** 문서 종류별 파일철 색과 색인 탭 글자 */
+const FOLDER_TONES: Record<SavedDocument['category'], { tone: string; tab: string }> = {
+  notice: { tone: 'sky', tab: '공문' },
+  contract: { tone: 'rose', tab: '계약' },
+  informational: { tone: 'lemon', tab: '참고' },
+  statute: { tone: 'lime', tab: '규정' },
+  unknown: { tone: 'lilac', tab: '문서' },
+};
+
+/** 표지가 열리는 움직임이 끝난 뒤 상세로 넘어갑니다 */
+const OPEN_MS = 420;
+
+function prefersReducedMotion(): boolean {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+/**
+ * 보관한 문서 하나를 파일철로 보여줍니다.
+ *
+ * 철 구멍이 있는 등, 흰 라벨 칸, 옆으로 튀어나온 색인 탭, 안에 꽂힌 종이로 "서류철"처럼 보이게 하고,
+ * - 처음 나타날 때 차례로 올라오고,
+ * - 가리키면 철이 살짝 들리며 안의 종이가 고개를 내밀고,
+ * - "질문에 포함"하면 클립이 꽂히고,
+ * - 누르면 표지가 열린 뒤 상세로 넘어갑니다.
+ * 움직임 줄이기 설정이면 움직이지 않고 바로 넘어갑니다.
+ */
 function ArchiveCard({
   doc,
   query,
   picked,
   onTogglePick,
+  index,
 }: {
   doc: SavedDocument;
   query: string;
   picked: boolean;
   onTogglePick: () => void;
+  /** 목록에서의 순서. 나타나는 순서를 조금씩 늦추는 데 씁니다 */
+  index: number;
 }) {
+  const navigate = useNavigate();
+  const [opening, setOpening] = useState(false);
   const dated = doc.tasks.filter((task) => task.deadline);
   const snippet = query.trim() ? excerpt(doc, query) : null;
+  const { tone, tab } = FOLDER_TONES[doc.category] ?? FOLDER_TONES.unknown;
+  const href = `/archive/${doc.id}`;
+
+  const handleOpen = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    // 새 탭 열기 등은 브라우저에 맡깁니다.
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0 || prefersReducedMotion()) return;
+    event.preventDefault();
+    setOpening(true);
+    window.setTimeout(() => navigate(href), OPEN_MS);
+  };
 
   return (
-    <li className={`archive-item${picked ? ' archive-item--picked' : ''}`}>
-      <label className="archive-item__pick">
-        <input type="checkbox" checked={picked} onChange={onTogglePick} />
-        질문에 포함
-      </label>
-      <Link to={`/archive/${doc.id}`} className="archive-card">
-        <div className="archive-card__head">
-          <h3 className="archive-card__title">{doc.title}</h3>
-          {dated.length > 0 ? (
-            <span className="tag tag--warning">기한 {dated.length}건</span>
-          ) : (
-            <span className="tag tag--neutral">참고용</span>
-          )}
+    <li className="folder-slot" style={{ '--folder-delay': `${Math.min(index, 12) * 50}ms` } as React.CSSProperties}>
+      <article
+        className={`folder folder--${tone}${picked ? ' is-picked' : ''}${opening ? ' is-opening' : ''}`}
+        aria-label={doc.title}
+      >
+        <div className="folder__back" aria-hidden="true" />
+        {/* 철 안에 꽂힌 종이. 가리키거나 열 때 고개를 내밉니다 */}
+        <div className="folder__paper" aria-hidden="true">
+          <p>{doc.summary || doc.docType}</p>
         </div>
-        <p className="archive-card__meta">
-          {doc.docType !== doc.title && `${doc.docType} · `}
-          {formatAgo(doc.viewedAt)} 봄 · {formatDate(toIso(new Date(doc.savedAt)))} 저장
-        </p>
-        {doc.summary && <p className="archive-card__summary">{doc.summary}</p>}
-        {snippet && <p className="archive-card__snippet">{snippet}</p>}
-        {doc.memo && <p className="archive-card__memo">메모: {doc.memo}</p>}
-        {doc.keywords.length > 0 && (
-          <ul className="keyword-list">
-            {doc.keywords.map((keyword) => (
-              <li key={keyword} className="keyword">
-                {keyword}
-              </li>
-            ))}
-          </ul>
-        )}
-      </Link>
+
+        <Link to={href} className="folder__cover" onClick={handleOpen}>
+          <span className="folder__tab">{tab}</span>
+          <span className="folder__holes" aria-hidden="true" />
+          <span className="folder__label folder__label--title">
+            <span className="folder__title">{doc.title}</span>
+            {doc.docType !== doc.title && <span className="folder__doctype">{doc.docType}</span>}
+          </span>
+          <span className="folder__label folder__label--meta">
+            <span>
+              {formatAgo(doc.viewedAt)} 봄 · {formatDate(toIso(new Date(doc.savedAt)))} 저장
+            </span>
+            <span className="folder__badges">
+              {dated.length > 0 ? (
+                <span className="tag tag--warning">기한 {dated.length}건</span>
+              ) : (
+                <span className="tag tag--neutral">참고용</span>
+              )}
+              {(doc.questions?.length ?? 0) > 0 && (
+                <span className="tag tag--neutral">질문 {doc.questions!.length}</span>
+              )}
+            </span>
+          </span>
+          {snippet && <span className="folder__label folder__snippet">{snippet}</span>}
+          {doc.keywords.length > 0 && (
+            <span className="folder__keywords">
+              {doc.keywords.slice(0, 3).map((keyword) => (
+                <span key={keyword} className="folder__keyword">
+                  #{keyword}
+                </span>
+              ))}
+            </span>
+          )}
+        </Link>
+
+        <button
+          type="button"
+          className="folder__clip"
+          aria-pressed={picked}
+          onClick={onTogglePick}
+          title={picked ? '질문에서 빼기' : '질문에 포함'}
+        >
+          <span className="folder__clip-icon" aria-hidden="true" />
+          {picked ? '질문에 포함됨' : '질문에 포함'}
+        </button>
+      </article>
     </li>
   );
 }
