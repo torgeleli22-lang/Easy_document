@@ -30,7 +30,6 @@ export function SavePanel({ result, input, onClose }: Props) {
   const [failed, setFailed] = useState(false);
   const [keepOriginal, setKeepOriginal] = useState(input !== null);
 
-  const deadlines = result.tasks.filter((task) => task.deadline).length;
 
   const handleSave = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -52,21 +51,12 @@ export function SavePanel({ result, input, onClose }: Props) {
     return (
       <section className="save-panel" aria-live="polite">
         <h2 className="save-panel__title">보관함에 저장했어요</h2>
-        <p>
-          {deadlines > 0
-            ? `기한 ${deadlines}건이 일정에 올라갔어요.`
-            : '기한이 없는 문서라 보관함에서 다시 찾아볼 수 있어요.'}
-        </p>
+        <p>보관함에서 낱말 하나로 다시 찾아볼 수 있어요.</p>
         {saved.maskedLabels.length > 0 && (
           <p className="save-panel__masked">{saved.maskedLabels.join(', ')}는 가려서 저장했어요.</p>
         )}
         <div className="save-panel__actions">
-          {deadlines > 0 && (
-            <Link to="/schedule" className="button button--primary">
-              일정 보기
-            </Link>
-          )}
-          <Link to={`/archive/${saved.id}`} className="button button--secondary">
+          <Link to={`/archive/${saved.id}`} className="button button--primary">
             보관함에서 열기
           </Link>
         </div>

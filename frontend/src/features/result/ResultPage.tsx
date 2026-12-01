@@ -17,7 +17,6 @@ import { useActivePassage } from './useActivePassage';
 import { buildShareText } from './shareText';
 import { downloadResultDocx } from './exportDocx';
 import { SavePanel } from './SavePanel';
-import { downloadIcs } from '@/lib/ics';
 import { isMockMode } from '@/lib/client';
 import './result.css';
 
@@ -125,26 +124,6 @@ export function ResultPage() {
     }
   };
 
-  const datedTasks = result.tasks.filter((task) => task.deadline);
-
-  const handleCalendar = () => {
-    downloadIcs(
-      datedTasks.map((task, index) => ({
-        uid: `${result.doc_type}-${task.deadline}-${index}`,
-        date: task.deadline!,
-        title: task.action,
-        description: [
-          `${result.doc_type}`,
-          task.if_missed,
-          task.evidence && `근거: ${task.evidence}`,
-        ]
-          .filter(Boolean)
-          .join('\n'),
-      })),
-      `${result.doc_type} 기한.ics`,
-    );
-  };
-
   const handleFinish = () => {
     reset();
     navigate('/', { replace: true });
@@ -205,11 +184,6 @@ export function ResultPage() {
           >
             보관함에 저장
           </button>
-          {datedTasks.length > 0 && (
-            <button type="button" className="button button--secondary" onClick={handleCalendar}>
-              휴대폰 달력에 추가
-            </button>
-          )}
           <button
             type="button"
             className="button button--secondary"
@@ -222,7 +196,7 @@ export function ResultPage() {
             가족에게 보내기
           </button>
           <p className="result-actions__hint">
-            보관하면 기한이 일정에 모이고 나중에 다시 찾아볼 수 있어요. 워드 파일에는 원본과 설명이
+            보관하면 나중에 낱말 하나로 다시 찾아볼 수 있어요. 워드 파일에는 원본과 설명이
             함께 담기고, 가족에게는 요약만 전달됩니다.
           </p>
           {downloadError && (

@@ -42,15 +42,13 @@ export interface SavedTask {
   deadline_kind: DeadlineKind;
   if_missed: string;
   evidence: string;
-  done: boolean;
-  doneAt: string | null;
   /** 이 할 일의 근거가 있는 원문 구간. 원본에서 그 부분을 밝게 보여줄 때 씁니다 */
   passageId?: string | null;
 }
 
 export interface SavedDocument {
   id: string;
-  /** 점검 결과를 저장한 것인지, 일정에서 직접 적은 것인지 */
+  /** 점검 결과를 저장한 것. ('manual'은 예전 일정 화면에서 직접 적은 항목으로, 읽기만 합니다) */
   source: 'analysis' | 'manual';
   /** 사용자가 고칠 수 있는 이름. 처음엔 문서 종류 */
   title: string;
@@ -183,15 +181,6 @@ export function markViewed(id: string) {
   return updateDocument(id, (doc) => ({ ...doc, viewedAt: new Date().toISOString() }));
 }
 
-export function setTaskDone(docId: string, taskId: string, done: boolean) {
-  return updateDocument(docId, (doc) => ({
-    ...doc,
-    tasks: doc.tasks.map((task) =>
-      task.id === taskId ? { ...task, done, doneAt: done ? new Date().toISOString() : null } : task,
-    ),
-  }));
-}
-
 /** 보관함 목록을 읽고, 바뀌면 다시 읽는 훅 */
 export function useArchive() {
   const [documents, setDocuments] = useState<SavedDocument[] | null>(null);
@@ -242,7 +231,7 @@ export async function originalFromInput(input: AnalysisInput): Promise<SavedOrig
   return { kind: 'files', files };
 }
 
-/** 원본만 지웁니다. 풀이와 일정은 남습니다 */
+/** 원본만 지웁니다. 풀이는 남습니다 */
 export function removeOriginal(id: string) {
   return updateDocument(id, (doc) => ({ ...doc, original: null, sourcePassages: undefined }));
 }
@@ -295,8 +284,6 @@ export function documentFromResult(
       deadline_kind: task.deadline_kind,
       if_missed: mask(task.if_missed),
       evidence: mask(task.evidence),
-      done: false,
-      doneAt: null,
       passageId: task.passage_id,
     })),
     fullText: mask(result.full_text || result.passages.map((passage) => passage.text).join('\n\n')),
@@ -306,46 +293,6 @@ export function documentFromResult(
   };
   doc.maskedLabels = [...masked];
   return doc;
-}
-
-/** 일정 화면에서 직접 적는 할 일 하나 */
-export function manualDocument(input: {
-  action: string;
-  deadline: string | null;
-  memo: string;
-}): SavedDocument {
-  const now = new Date().toISOString();
-  const mask = (text: string) => maskPersonalInfo(text).text;
-  const action = mask(input.action.trim());
-  return {
-    id: newId(),
-    source: 'manual',
-    title: action,
-    docType: '직접 추가한 일정',
-    category: 'unknown',
-    summary: '',
-    keywords: [],
-    memo: mask(input.memo),
-    savedAt: now,
-    viewedAt: now,
-    passages: [],
-    terms: [],
-    warnings: [],
-    tasks: [
-      {
-        id: newId(),
-        action,
-        deadline: input.deadline,
-        deadline_kind: input.deadline ? 'explicit' : 'unclear',
-        if_missed: '',
-        evidence: '',
-        done: false,
-        doneAt: null,
-      },
-    ],
-    fullText: '',
-    maskedLabels: [],
-  };
 }
 
 // ── 찾기 ────────────────────────────────────────────────
@@ -411,21 +358,6 @@ export function excerpt(doc: SavedDocument, query: string, radius = 40): string 
   const start = Math.max(0, index - radius);
   const end = Math.min(haystack.length, index + word.length + radius);
   return `${start > 0 ? '…' : ''}${haystack.slice(start, end).replace(/\s+/g, ' ')}${end < haystack.length ? '…' : ''}`;
-}
-
-// ── 일정 ────────────────────────────────────────────────
-
-export interface ScheduleItem {
-  doc: SavedDocument;
-  task: SavedTask;
-}
-
-/** 보관함 전체에서 기한이 있는 할 일을 날짜순으로 */
-export function scheduleItems(docs: SavedDocument[]): ScheduleItem[] {
-  return docs
-    .flatMap((doc) => doc.tasks.map((task) => ({ doc, task })))
-    .filter((item) => item.task.deadline !== null)
-    .sort((a, b) => a.task.deadline!.localeCompare(b.task.deadline!));
 }
 
 // ── 백업 ────────────────────────────────────────────────

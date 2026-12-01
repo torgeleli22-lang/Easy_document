@@ -2,6 +2,7 @@ import type { Paragraph, Table, TableCell } from 'docx';
 import type { AnalysisResult, Passage, SummaryTable } from '@shared/schemas/result';
 import type { AnalysisInput } from '@/lib/analysisClient';
 import { formatDate } from '@/lib/date';
+import { downloadBlob } from '@/lib/download';
 import { isPdfFile, renderPdfPages } from '@/lib/pdf';
 
 /**
@@ -328,19 +329,5 @@ export async function downloadResultDocx(
   result: AnalysisResult,
   input: AnalysisInput | null,
 ): Promise<void> {
-  const blob = await buildResultDocx(result, input);
-  const url = URL.createObjectURL(blob);
-
-  // 문서에 붙이지 않고 클릭하면 브라우저가 download 속성을 무시하고
-  // 파일명이 "download"로 떨어집니다. 붙였다가 바로 떼어냅니다.
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = `${result.doc_type} 쉬운 말 풀이.docx`;
-  anchor.style.display = 'none';
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-
-  // 내려받기가 시작되기 전에 주소를 거둬들이면 파일이 비어버립니다.
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadBlob(await buildResultDocx(result, input), `${result.doc_type} 쉬운 말 풀이.docx`);
 }

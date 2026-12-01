@@ -240,3 +240,40 @@
   align-self: flex-start;
   padding-left: 0;
 }
+
+/* ── 해야 할 일 (문서에 적힌 할 일과 기한, 읽기 전용) ── */
+
+.deadline-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.deadline {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+}
+
+.deadline__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.deadline__action {
+  font-weight: 700;
+  line-height: var(--line-height-tight);
+}
+
+.deadline__meta {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+}

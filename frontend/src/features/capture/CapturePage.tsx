@@ -27,8 +27,8 @@ const STEPS = [
   },
   {
     number: '03',
-    title: '보관하고 일정으로 챙깁니다',
-    body: '보관함에 저장하면 기한이 일정 달력에 모이고, 나중에 낱말 하나로 다시 찾아볼 수 있어요.',
+    title: '묻고, 답장까지 씁니다',
+    body: '문서에 궁금한 점을 물으면 원문 근거와 함께 답하고, 교수님·학생에게 보낼 전달 글 초안도 만들어 드려요.',
   },
 ];
 
@@ -164,7 +164,7 @@ export function CapturePage() {
 
             <ul className="hero__assurances">
               <li>서버에 저장하지 않음</li>
-              <li>마감은 일정 달력으로</li>
+              <li>문서에 바로 질문</li>
               <li>원본과 대조해 확인</li>
             </ul>
           </div>

@@ -51,7 +51,7 @@ export const OriginalSection = forwardRef<HTMLElement, Props>(function OriginalS
   const handleRemove = async () => {
     if (
       !window.confirm(
-        '원본만 지울까요? 풀이와 일정은 그대로 남지만, 기한을 원본과 대조할 수 없게 돼요. 되돌릴 수 없어요.',
+        '원본만 지울까요? 풀이는 그대로 남지만, 원본과 대조할 수 없게 돼요. 되돌릴 수 없어요.',
       )
     ) {
       return;

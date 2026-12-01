@@ -10,7 +10,7 @@ import {
   type SavedDocument,
 } from '@/lib/archive';
 import { formatAgo, formatDate, toIso } from '@/lib/date';
-import { downloadBlob } from '@/lib/ics';
+import { downloadBlob } from '@/lib/download';
 import './archive.css';
 
 type KindFilter = 'all' | 'deadline' | 'reference';
@@ -204,7 +204,7 @@ function FilterGroup<T extends string>({
 }
 
 function ArchiveCard({ doc, query }: { doc: SavedDocument; query: string }) {
-  const openTasks = doc.tasks.filter((task) => !task.done && task.deadline);
+  const dated = doc.tasks.filter((task) => task.deadline);
   const snippet = query.trim() ? excerpt(doc, query) : null;
 
   return (
@@ -212,12 +212,10 @@ function ArchiveCard({ doc, query }: { doc: SavedDocument; query: string }) {
       <Link to={`/archive/${doc.id}`} className="archive-card">
         <div className="archive-card__head">
           <h3 className="archive-card__title">{doc.title}</h3>
-          {openTasks.length > 0 ? (
-            <span className="tag tag--warning">남은 기한 {openTasks.length}건</span>
-          ) : doc.tasks.length === 0 ? (
-            <span className="tag tag--neutral">참고용</span>
+          {dated.length > 0 ? (
+            <span className="tag tag--warning">기한 {dated.length}건</span>
           ) : (
-            <span className="tag tag--safe">할 일 끝</span>
+            <span className="tag tag--neutral">참고용</span>
           )}
         </div>
         <p className="archive-card__meta">
