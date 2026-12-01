@@ -13,7 +13,8 @@ import {
   type Category,
   type DocTypeCandidate,
 } from '@shared/schemas/result';
-import type { AnalysisInput, Stage } from '@/lib/analysisClient';
+import type { AnalysisInput, QaTurn, Stage } from '@/lib/analysisClient';
+import { addQuestion } from '@/lib/archive';
 import { createAnalysisClient } from '@/lib/client';
 
 /**
@@ -55,6 +56,13 @@ interface AnalysisState {
   keepDocType: () => void;
   /** "삭제하고 종료" — 들고 있던 내용을 전부 버립니다 */
   reset: () => void;
+  /** 이 문서에 대해 주고받은 질문 전부. 새 문서를 맡기면 비웁니다 */
+  questions: QaTurn[];
+  /** 답을 받으면 내역에 더합니다. 이미 보관함에 저장한 문서면 보관함에도 적습니다 */
+  addAnsweredQuestion: (turn: QaTurn) => void;
+  /** 보관함에 저장했으면 그 문서 id */
+  savedId: string | null;
+  setSavedId: (id: string) => void;
 }
 
 const AnalysisContext = createContext<AnalysisState | null>(null);
@@ -71,6 +79,8 @@ export function AnalysisProvider({ children }: { children: ReactNode }) {
   const [result, setResult] = useState<AnalysisResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmed, setConfirmed] = useState(false);
+  const [questions, setQuestions] = useState<QaTurn[]>([]);
+  const [savedId, setSavedId] = useState<string | null>(null);
 
   const clientRef = useRef(createAnalysisClient());
 
@@ -88,6 +98,9 @@ export function AnalysisProvider({ children }: { children: ReactNode }) {
     setError(null);
     // 사용자가 종류를 직접 골랐으면 다시 묻지 않습니다
     setConfirmed(Boolean(hint));
+    // 다른 서류를 맡기면 질문 내역은 새로 시작합니다. (종류를 골라 다시 점검하는 경우도 결과가 바뀌므로 새로)
+    setQuestions([]);
+    setSavedId(null);
 
     void clientRef.current.analyze(
       input,
@@ -146,7 +159,17 @@ export function AnalysisProvider({ children }: { children: ReactNode }) {
     setResult(null);
     setError(null);
     setConfirmed(false);
+    setQuestions([]);
+    setSavedId(null);
   }, []);
+
+  const addAnsweredQuestion = useCallback(
+    (turn: QaTurn) => {
+      setQuestions((current) => [...current, turn]);
+      if (savedId) void addQuestion(savedId, turn);
+    },
+    [savedId],
+  );
 
   const value = useMemo<AnalysisState>(
     () => ({
@@ -163,8 +186,15 @@ export function AnalysisProvider({ children }: { children: ReactNode }) {
       chooseDocType,
       keepDocType,
       reset,
+      questions,
+      addAnsweredQuestion,
+      savedId,
+      setSavedId,
     }),
     [
+      questions,
+      addAnsweredQuestion,
+      savedId,
       started,
       input,
       stage,

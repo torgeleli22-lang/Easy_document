@@ -6,6 +6,7 @@ import type {
   ReplyAudience,
   ReplyDraft,
   ReplyFormat,
+  SummaryTable,
 } from '@shared/schemas/result';
 
 /**
@@ -55,11 +56,28 @@ export interface AnalysisClient {
 
 // ── 문서에 질문하기 · 회신 초안 ─────────────────────────
 
-export interface AskInput {
-  /** 분석 결과 전체. 원문 구간·정리된 표·문서 종류를 여기서 꺼내 보냅니다 */
-  result: AnalysisResult;
+/** 질문할 때 함께 보내는 문서 정보. 결과 화면은 분석 결과에서, 보관함은 보관한 문서에서 만듭니다 */
+export interface AskContext {
+  docType: string;
+  /** 원문 구간 (답의 근거가 가리키는 id) */
+  passages: { id: string; text: string; order: number }[];
+  tables: SummaryTable[];
+  /** 처음에 보여줄 추천 질문 */
+  suggestions: string[];
+}
+
+/** 주고받은 질문 하나 */
+export interface QaTurn {
   question: string;
-  /** 앞서 주고받은 질문과 답 (최근 것부터 몇 개만 보냅니다) */
+  answer: QuestionAnswer;
+  /** 물어본 시각 (ISO) */
+  askedAt: string;
+}
+
+export interface AskInput {
+  context: AskContext;
+  question: string;
+  /** 같은 문서에 대해 앞서 주고받은 질문과 답 전부 */
   history: { question: string; answer: string }[];
 }
 

@@ -9,7 +9,7 @@ import type {
   WarningLevel,
 } from '@shared/schemas/result';
 import { maskPersonalInfo } from '@shared/pii';
-import type { AnalysisInput } from './analysisClient';
+import type { AnalysisInput, QaTurn } from './analysisClient';
 import { daysUntil } from './date';
 import { resizeImage } from './resizeImage';
 
@@ -70,6 +70,8 @@ export interface SavedDocument {
   warnings: { level: WarningLevel; text: string; source_kind: SourceKind }[];
   tasks: SavedTask[];
   fullText: string;
+  /** 이 문서에 대해 주고받은 질문과 답 (개인정보를 가려서). 질문하기 기능 전에 저장한 문서에는 없습니다 */
+  questions?: QaTurn[];
   /** 저장할 때 가린 항목 (예: ["전화번호"]) */
   maskedLabels: string[];
   /** 함께 보관한 원본. 보관하지 않았거나 지웠으면 없음 */
@@ -231,6 +233,36 @@ export async function originalFromInput(input: AnalysisInput): Promise<SavedOrig
   return { kind: 'files', files };
 }
 
+/** 질문 내역에도 문서 속 개인정보가 옮겨 적힐 수 있어 다른 글 결과처럼 가립니다 */
+function maskTurn(turn: QaTurn, mask: (text: string) => string): QaTurn {
+  return {
+    question: mask(turn.question),
+    askedAt: turn.askedAt,
+    answer: {
+      ...turn.answer,
+      answer: mask(turn.answer.answer),
+      citations: turn.answer.citations.map((citation) => ({ ...citation, quote: mask(citation.quote) })),
+      follow_ups: turn.answer.follow_ups.map(mask),
+    },
+  };
+}
+
+/** 보관한 문서에 질문 하나를 더합니다 */
+export function addQuestion(docId: string, turn: QaTurn) {
+  const masked = new Set<string>();
+  const mask = (text: string) => {
+    const outcome = maskPersonalInfo(text);
+    outcome.masked.forEach((label) => masked.add(label));
+    return outcome.text;
+  };
+  const next = maskTurn(turn, mask);
+  return updateDocument(docId, (doc) => ({
+    ...doc,
+    questions: [...(doc.questions ?? []), next],
+    maskedLabels: [...new Set([...doc.maskedLabels, ...masked])],
+  }));
+}
+
 /** 원본만 지웁니다. 풀이는 남습니다 */
 export function removeOriginal(id: string) {
   return updateDocument(id, (doc) => ({ ...doc, original: null, sourcePassages: undefined }));
@@ -238,7 +270,7 @@ export function removeOriginal(id: string) {
 
 export function documentFromResult(
   result: AnalysisResult,
-  options: { title: string; memo: string; original?: SavedOriginal | null },
+  options: { title: string; memo: string; original?: SavedOriginal | null; questions?: QaTurn[] },
 ): SavedDocument {
   const masked = new Set<string>();
   const mask = (text: string) => {
@@ -287,6 +319,7 @@ export function documentFromResult(
       passageId: task.passage_id,
     })),
     fullText: mask(result.full_text || result.passages.map((passage) => passage.text).join('\n\n')),
+    questions: (options.questions ?? []).map((turn) => maskTurn(turn, mask)),
     maskedLabels: [],
     original: options.original ?? null,
     sourcePassages: options.original ? result.passages : undefined,
@@ -330,6 +363,7 @@ export function searchDocuments(
         doc.fullText,
         ...doc.tasks.map((task) => task.action),
         ...doc.terms.map((term) => `${term.original} ${term.easy}`),
+        ...(doc.questions ?? []).map((turn) => `${turn.question} ${turn.answer.answer}`),
       ]
         .join(' ')
         .toLowerCase();
@@ -437,6 +471,18 @@ export async function importBackup(file: File): Promise<number> {
       memo: mask(doc.memo),
       keyPoints: Array.isArray(doc.keyPoints) ? doc.keyPoints.map((point) => mask(String(point))) : undefined,
       tables: Array.isArray(doc.tables) ? doc.tables : undefined,
+      // 다른 곳에서 만든 파일일 수 있으니 모양이 맞는 질문만 가려서 받습니다.
+      questions: Array.isArray(doc.questions)
+        ? doc.questions
+            .filter(
+              (turn) =>
+                typeof turn?.question === 'string' &&
+                typeof turn.answer?.answer === 'string' &&
+                Array.isArray(turn.answer.citations) &&
+                Array.isArray(turn.answer.follow_ups),
+            )
+            .map((turn) => maskTurn(turn, mask))
+        : undefined,
       original,
       sourcePassages: original ? doc.sourcePassages : undefined,
     });

@@ -249,11 +249,11 @@ export function createMockFollowUpClient(): FollowUpClient {
     });
 
   return {
-    async ask({ result, question }, signal) {
+    async ask({ context, question }, signal) {
       await wait(signal);
       // 질문의 낱말이 가장 많이 들어 있는 구간을 근거로 고릅니다.
       const words = question.match(/[가-힣A-Za-z0-9]{2,}/g) ?? [];
-      const scored = result.passages
+      const scored = context.passages
         .map((passage) => ({ passage, score: words.filter((word) => passage.text.includes(word)).length }))
         .sort((a, b) => b.score - a.score);
       const best = scored[0]?.score ? scored[0].passage : null;
@@ -262,14 +262,14 @@ export function createMockFollowUpClient(): FollowUpClient {
           found: false,
           answer: '(목업) 문서에서 관련된 내용을 찾지 못했어요. 문서를 보낸 곳에 확인해 보세요.',
           citations: [],
-          follow_ups: result.suggested_questions?.slice(0, 2) ?? [],
+          follow_ups: context.suggestions.slice(0, 2),
         };
       }
       return {
         found: true,
-        answer: `(목업) 실제 서버에서는 AI가 이 부분을 읽고 답해요. 관련 내용: ${best.easy ?? best.text.slice(0, 60)}`,
+        answer: `(목업) 실제 서버에서는 AI가 이 부분을 읽고 답해요. 관련 부분: ${best.text.slice(0, 60)}`,
         citations: [{ passage_id: best.id, quote: best.text.slice(0, 30) }],
-        follow_ups: result.suggested_questions?.slice(0, 2) ?? [],
+        follow_ups: context.suggestions.slice(0, 2),
       };
     },
     async draftReply({ result, format }, signal) {

@@ -63,7 +63,7 @@ function groupByPassage(result: AnalysisResult) {
  */
 export function ResultPage() {
   const navigate = useNavigate();
-  const { started, input, result, reset } = useAnalysis();
+  const { started, input, result, reset, questions, addAnsweredQuestion } = useAnalysis();
   const [copied, setCopied] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState(false);
@@ -131,6 +131,12 @@ export function ResultPage() {
     navigate('/', { replace: true });
   };
 
+  const askContext = {
+    docType: result.doc_type,
+    passages: result.passages,
+    tables: result.tables ?? [],
+    suggestions: result.suggested_questions ?? [],
+  };
   const keyPoints = result.key_points ?? [];
   const tables = result.tables ?? [];
   const highWarnings = result.warnings.filter((warning) => warning.level === 'high').length;
@@ -231,7 +237,12 @@ export function ResultPage() {
           </ReportSection>
 
           <ReportSection number={nextNumber()} title="문서에 질문하기">
-            <AskPanel result={result} onSelect={handleSelect} />
+            <AskPanel
+              context={askContext}
+              turns={questions}
+              onAnswered={addAnsweredQuestion}
+              onSelect={handleSelect}
+            />
           </ReportSection>
 
           {tables.length > 0 && (

@@ -252,9 +252,6 @@ export function createHttpAnalysisClient(baseUrl: string): AnalysisClient {
   };
 }
 
-/** 앞서 주고받은 질문 중 최근 몇 개만 보냅니다 (입력 비용을 묶기 위해) */
-const HISTORY_TURNS = 3;
-
 export function createHttpFollowUpClient(baseUrl: string): FollowUpClient {
   const { submit } = createApi(baseUrl);
 
@@ -269,19 +266,20 @@ export function createHttpFollowUpClient(baseUrl: string): FollowUpClient {
   };
 
   return {
-    ask: ({ result, question, history }: AskInput, signal) =>
+    ask: ({ context, question, history }: AskInput, signal) =>
       guard(async () => {
         const job = await submit(
           {
             kind: 'question',
             question,
-            doc_type: result.doc_type,
+            doc_type: context.docType,
             // 위치 정보 등은 빼고 원문 구간의 id와 글만 보냅니다.
-            passages: [...result.passages]
+            passages: [...context.passages]
               .sort((a, b) => a.order - b.order)
               .map((passage) => ({ id: passage.id, text: passage.text })),
-            tables: result.tables ?? [],
-            history: history.slice(-HISTORY_TURNS),
+            tables: context.tables,
+            // 같은 문서에 대한 대화는 모두 보내 앞의 질문을 이어받게 합니다.
+            history,
           },
           signal,
         );

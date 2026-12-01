@@ -46,7 +46,8 @@ export const isFollowUp = (request: JobRequest) => request.kind === 'question' |
 
 export const MAX_QUESTION_LENGTH = 300;
 const MAX_PASSAGES = 400;
-const MAX_HISTORY = 4;
+/** 같은 문서에 대해 주고받은 대화는 모두 보냅니다. 이 수는 지나치게 긴 요청을 막는 안전선입니다 */
+const MAX_HISTORY = 50;
 
 export type JobRequest = (
   | QuestionRequest

@@ -8,6 +8,7 @@ import {
   type SavedDocument,
 } from '@/lib/archive';
 import type { AnalysisInput } from '@/lib/analysisClient';
+import { useAnalysis } from '@/state/AnalysisContext';
 
 interface Props {
   result: AnalysisResult;
@@ -29,6 +30,7 @@ export function SavePanel({ result, input, onClose }: Props) {
   const [saved, setSaved] = useState<SavedDocument | null>(null);
   const [failed, setFailed] = useState(false);
   const [keepOriginal, setKeepOriginal] = useState(input !== null);
+  const { questions, setSavedId } = useAnalysis();
 
 
   const handleSave = async (event: React.FormEvent) => {
@@ -37,8 +39,10 @@ export function SavePanel({ result, input, onClose }: Props) {
     setFailed(false);
     try {
       const original = keepOriginal && input ? await originalFromInput(input) : null;
-      const doc = documentFromResult(result, { title, memo, original });
+      const doc = documentFromResult(result, { title, memo, original, questions });
       await putDocument(doc);
+      // 저장한 뒤에 묻는 질문도 이 문서에 이어서 적습니다.
+      setSavedId(doc.id);
       setSaved(doc);
     } catch {
       setFailed(true);
@@ -70,6 +74,11 @@ export function SavePanel({ result, input, onClose }: Props) {
       <ul className="save-panel__facts">
         <li>이 기기(브라우저) 안에만 저장돼요. 서버로 보내지 않아요.</li>
         <li>풀이와 할 일 글에서는 주민등록번호·전화번호·카드 번호를 가려서 저장해요.</li>
+        <li>
+          {questions.length > 0
+            ? `지금까지 주고받은 질문 ${questions.length}건도 함께 저장하고, 저장한 뒤에 묻는 질문도 이어서 남겨요.`
+            : '저장한 뒤에 이 문서에 묻는 질문과 답도 함께 남겨요.'}
+        </li>
         <li>지울 때까지 보관해요. 원본만 따로 지울 수도 있어요.</li>
       </ul>
 

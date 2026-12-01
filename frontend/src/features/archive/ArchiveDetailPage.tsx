@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
+  addQuestion,
   deleteDocument,
   getDocument,
   markViewed,
@@ -10,6 +11,7 @@ import {
 } from '@/lib/archive';
 import { maskText } from '@shared/pii';
 import { formatAgo, formatDate, formatDday, toIso } from '@/lib/date';
+import { AskPanel } from '@/features/result/AskPanel';
 import { KeyPointsCard } from '@/features/result/cards/KeyPointsCard';
 import { SummaryTablesCard } from '@/features/result/cards/SummaryTablesCard';
 import { OriginalSection } from './OriginalSection';
@@ -125,6 +127,26 @@ export function ArchiveDetailPage() {
           </div>
         </section>
       )}
+
+      <section className="card" aria-labelledby="ask-title">
+        <h2 className="card__title" id="ask-title">
+          문서에 질문하기
+        </h2>
+        <AskPanel
+          context={{
+            docType: doc.docType,
+            // 원본을 보관했으면 원본 위치와 이어진 구간을, 아니면 보관한 풀이의 구간을 씁니다.
+            passages:
+              doc.sourcePassages ??
+              doc.passages.map((passage, index) => ({ id: `p${index + 1}`, text: passage.text, order: index + 1 })),
+            tables: doc.tables ?? [],
+            suggestions: [],
+          }}
+          turns={doc.questions ?? []}
+          onAnswered={(turn) => void addQuestion(doc.id, turn)}
+          onSelect={doc.original && doc.sourcePassages ? showInOriginal : undefined}
+        />
+      </section>
 
       {doc.tables && doc.tables.length > 0 && (
         <section className="card" aria-labelledby="tables-title">
