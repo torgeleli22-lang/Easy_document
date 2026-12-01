@@ -76,7 +76,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - uses: aws-actions/setup-sam@v2
+      - uses: aws-actions/setup-sam@v3
         with:
           use-installer: true
       # 템플릿 문법과 CloudFormation 규칙(cfn-lint)을 검사합니다. AWS 계정 없이 돕니다.
