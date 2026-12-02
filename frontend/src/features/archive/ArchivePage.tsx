@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState } from 'react';
-import { NavLink, Outlet, useMatch, useOutletContext, useSearchParams } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { NavLink, Outlet, useMatch, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 import {
   createFolder,
   deleteFolder,
@@ -100,10 +100,19 @@ export function Workspace() {
   const [folder, setFolder] = useState<FolderFilter>({ kind: 'all' });
   /** "질문에 포함"으로 고른 문서 id */
   const [picked, setPicked] = useState<string[]>([]);
+  /** 검색을 고른 문서 안에서만 할지 */
+  const [searchOnlyPicked, setSearchOnlyPicked] = useState(false);
 
   const results = useMemo(() => {
     if (!documents) return [];
-    const found = searchDocuments(documents, query).filter((doc) => {
+    // 낱말로 찾을 때는 기본으로 모든 문서에서 찾습니다(폴더·키워드·종류 거르기와 상관없이).
+    // "특정 문서에서만 검색"을 켜면 고른 문서 안에서만 찾습니다.
+    if (query.trim()) {
+      const pool = searchOnlyPicked && picked.length > 0 ? documents.filter((doc) => picked.includes(doc.id)) : documents;
+      const found = searchDocuments(pool, query);
+      return sort === 'viewed' ? found : sortDocuments(found, sort);
+    }
+    const found = documents.filter((doc) => {
       if (kind === 'deadline' && !hasDeadline(doc)) return false;
       if (kind === 'reference' && hasDeadline(doc)) return false;
       if (keyword && !doc.keywords.includes(keyword)) return false;
@@ -111,16 +120,13 @@ export function Workspace() {
       if (folder.kind === 'folder' && doc.folder !== folder.name) return false;
       return true;
     });
-    // 낱말로 찾을 때 "최근 본 순"이면 잘 맞는 순서를 그대로 둡니다
-    return query.trim() && sort === 'viewed' ? found : sortDocuments(found, sort);
-  }, [documents, query, kind, keyword, folder, sort]);
+    return sortDocuments(found, sort);
+  }, [documents, query, kind, keyword, folder, sort, searchOnlyPicked, picked]);
 
   const keywords = useMemo(() => keywordCounts(documents ?? []).slice(0, 40), [documents]);
 
   if (documents === null) return <div className="workspace" aria-busy="true" />;
 
-  const togglePick = (id: string) =>
-    setPicked(picked.includes(id) ? picked.filter((item) => item !== id) : [...picked, id]);
   const setView = (next: 'list' | 'calendar') => {
     const params = new URLSearchParams(searchParams);
     if (next === 'calendar') params.set('view', 'calendar');
@@ -147,6 +153,22 @@ export function Workspace() {
           <h1 className="doclist__title">
             보관함 <span className="doclist__count">{documents.length}</span>
           </h1>
+          <SearchExpander
+            value={query}
+            onChange={setQuery}
+            onlyPicked={searchOnlyPicked}
+            onOnlyPicked={setSearchOnlyPicked}
+            picker={
+              <ScopePicker
+                documents={documents}
+                folders={folders}
+                picked={picked}
+                onChange={setPicked}
+                compact
+              />
+            }
+            pickedCount={picked.length}
+          />
           <div className="segmented" role="group" aria-label="보기 방식">
             <button type="button" aria-pressed={view === 'list'} onClick={() => setView('list')}>
               목록
@@ -169,18 +191,6 @@ export function Workspace() {
         )}
 
         <div className="doclist__search">
-          <label htmlFor="archive-query" className="sr-only">
-            문서 검색
-          </label>
-          <input
-            id="archive-query"
-            type="search"
-            className="field"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="문서 검색"
-            autoComplete="off"
-          />
           <div className="doclist__selects">
             <label className="sr-only" htmlFor="archive-sort">
               정렬
@@ -225,19 +235,19 @@ export function Workspace() {
           <p className="doclist__none">조건에 맞는 문서가 없어요. 거르기를 바꿔 보세요.</p>
         ) : (
           <div className="doclist__items">
+            {query.trim() && (
+              <p className="doclist__hint meta">
+                {searchOnlyPicked && picked.length > 0 ? `고른 문서 ${picked.length}건` : '모든 문서'}에서 "{query.trim()}"로
+                찾은 문서 {results.length}건
+              </p>
+            )}
             <p className="doclist__hint meta">문서를 끌어서 위의 폴더에 놓으면 옮겨져요.</p>
             {groups.map((group) => (
               <div key={group.label || 'all'}>
                 {group.label && <h2 className="doclist__group">{group.label}</h2>}
                 <ul>
                   {group.docs.map((doc) => (
-                    <DocItem
-                      key={doc.id}
-                      doc={doc}
-                      query={query}
-                      picked={picked.includes(doc.id)}
-                      onTogglePick={() => togglePick(doc.id)}
-                    />
+                    <DocItem key={doc.id} doc={doc} query={query} />
                   ))}
                 </ul>
               </div>
@@ -254,6 +264,278 @@ export function Workspace() {
         )}
       </div>
     </div>
+  );
+}
+
+/**
+ * 돋보기 아이콘을 가리키거나 누르면 펼쳐지는 검색창.
+ * - 기본은 모든 문서에서 찾고, "특정 문서에서만"을 켜면 아래에 문서·폴더 고르기가 펼쳐집니다.
+ * - 안을 누르거나 글자가 있는 동안에는 펼쳐진 채로 있고, Esc로 지우고 접습니다.
+ */
+function SearchExpander({
+  value,
+  onChange,
+  onlyPicked,
+  onOnlyPicked,
+  picker,
+  pickedCount,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  onlyPicked: boolean;
+  onOnlyPicked: (next: boolean) => void;
+  picker: React.ReactNode;
+  pickedCount: number;
+}) {
+  const [open, setOpen] = useState(false);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const expanded = open || value.length > 0;
+  const focusInside = () => Boolean(boxRef.current?.contains(document.activeElement));
+
+  return (
+    <div
+      ref={boxRef}
+      className={`search-x${expanded ? ' is-open' : ''}`}
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => !focusInside() && setOpen(false)}
+      onBlur={(event) => {
+        if (!boxRef.current?.contains(event.relatedTarget as Node | null)) setOpen(false);
+      }}
+      onKeyDown={(event) => {
+        // 범위 버튼에 초점이 있어도 Esc 한 번이면 검색을 비우고 접습니다.
+        if (event.key === 'Escape') {
+          onChange('');
+          (document.activeElement as HTMLElement | null)?.blur();
+          setOpen(false);
+        }
+      }}
+    >
+      <div className="search-x__bar">
+        <button
+          type="button"
+          className="search-x__icon"
+          aria-label="문서 검색"
+          aria-expanded={expanded}
+          onClick={() => {
+            setOpen(true);
+            inputRef.current?.focus();
+          }}
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" />
+          </svg>
+        </button>
+        <label htmlFor="archive-query" className="sr-only">
+          문서 내용 검색
+        </label>
+        <input
+          ref={inputRef}
+          id="archive-query"
+          type="search"
+          className="search-x__input"
+          value={value}
+          tabIndex={expanded ? 0 : -1}
+          onFocus={() => setOpen(true)}
+          onChange={(event) => onChange(event.target.value)}
+          placeholder={onlyPicked && pickedCount > 0 ? `고른 문서 ${pickedCount}건에서 검색` : '모든 문서에서 검색'}
+          autoComplete="off"
+        />
+      </div>
+
+      {/* 검색어만 남아 있을 땐 막대만 두고, 범위 고르기는 가리키거나 초점이 있을 때만 펼쳐 목록을 가리지 않습니다. */}
+      {open && (
+        <div className="search-x__panel">
+          <div className="segmented" role="group" aria-label="검색 범위">
+            <button type="button" aria-pressed={!onlyPicked} onClick={() => onOnlyPicked(false)}>
+              모든 문서
+            </button>
+            <button type="button" aria-pressed={onlyPicked} onClick={() => onOnlyPicked(true)}>
+              특정 문서에서만{pickedCount > 0 ? ` (${pickedCount})` : ''}
+            </button>
+          </div>
+          {onlyPicked && picker}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 검색·질문 범위 고르기. 요약 화면의 질문 칸과 검색창의 "특정 문서에서만"이 같은 선택을 씁니다.
+ * - 문서 목록만 쭉 보여주고, 누른 채로 끌면 지나간 문서를 한꺼번에 고르거나 풉니다(첫 줄의 반대 상태로 맞춤).
+ * - 폴더를 누르면 그 폴더의 문서를 모두 고르고, 다 골라져 있으면 모두 풉니다.
+ * - 아무것도 고르지 않으면 보관함 전체에서 찾습니다.
+ */
+function ScopePicker({
+  documents,
+  folders,
+  picked,
+  onChange,
+  compact = false,
+}: {
+  documents: SavedDocument[];
+  folders: string[];
+  picked: string[];
+  onChange: (ids: string[]) => void;
+  /** 검색창 안에 붙이는 작은 모양 */
+  compact?: boolean;
+}) {
+  const ordered = useMemo(() => sortDocuments(documents, 'name'), [documents]);
+  const drag = useRef<{ select: boolean; seen: Set<string> } | null>(null);
+  const [selection, setSelection] = useState<Set<string>>(new Set(picked));
+  // 끌기가 끝날 때 최신 선택을 바깥에 알리려고 함께 들고 있습니다
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
+  const listRef = useRef<HTMLUListElement>(null);
+
+  // 바깥(요약 화면)과 맞춥니다
+  useEffect(() => setSelection(new Set(picked)), [picked]);
+  const commit = (next: Set<string>) => {
+    setSelection(next);
+    onChange(ordered.filter((doc) => next.has(doc.id)).map((doc) => doc.id));
+  };
+
+  const apply = (id: string) => {
+    const state = drag.current;
+    if (!state || state.seen.has(id)) return;
+    state.seen.add(id);
+    setSelection((current) => {
+      const next = new Set(current);
+      if (state.select) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  };
+
+  const idAt = (x: number, y: number) =>
+    (document.elementFromPoint(x, y)?.closest('[data-scope-id]') as HTMLElement | null)?.dataset.scopeId ?? null;
+
+  // 손가락은 목록을 위아래로 밀어야 하므로 끌어 고르기 대신 누를 때 하나씩 고릅니다(click에서)
+  const onPointerDown = (event: React.PointerEvent, id: string) => {
+    if (event.pointerType === 'touch' || event.button !== 0) return;
+    event.preventDefault();
+    drag.current = { select: !selection.has(id), seen: new Set() };
+    apply(id);
+    listRef.current?.setPointerCapture(event.pointerId);
+  };
+
+  const onPointerMove = (event: React.PointerEvent) => {
+    if (!drag.current) return;
+    const id = idAt(event.clientX, event.clientY);
+    if (id) apply(id);
+  };
+
+  const onPointerUp = () => {
+    if (!drag.current) return;
+    drag.current = null;
+    // 마지막 칸의 반영이 끝난 뒤에 알립니다
+    requestAnimationFrame(() =>
+      onChange(ordered.filter((doc) => selectionRef.current.has(doc.id)).map((doc) => doc.id)),
+    );
+  };
+
+  const toggleFolder = (name: string | null) => {
+    const ids = documents.filter((doc) => (name === null ? !doc.folder : doc.folder === name)).map((doc) => doc.id);
+    const allIn = ids.length > 0 && ids.every((id) => selection.has(id));
+    const next = new Set(selection);
+    ids.forEach((id) => (allIn ? next.delete(id) : next.add(id)));
+    commit(next);
+  };
+
+  const folderState = (name: string | null) => {
+    const ids = documents.filter((doc) => (name === null ? !doc.folder : doc.folder === name)).map((doc) => doc.id);
+    const count = ids.filter((id) => selection.has(id)).length;
+    return { total: ids.length, count };
+  };
+
+  return (
+    <section className={`scope${compact ? ' scope--compact' : ' panel'}`} aria-labelledby={compact ? undefined : 'scope-title'} aria-label={compact ? '검색할 문서 고르기' : undefined}>
+      <div className="scope__head">
+        <h3 id={compact ? undefined : 'scope-title'} className="panel__title">
+          {compact ? '검색할 문서' : '검색·질문 범위 고르기'} · {selection.size > 0 ? `${selection.size}건 고름` : '고르지 않으면 전체'}
+        </h3>
+        <div className="scope__actions">
+          <button type="button" className="button button--quiet" onClick={() => commit(new Set(documents.map((doc) => doc.id)))}>
+            전체 선택
+          </button>
+          <button type="button" className="button button--quiet" onClick={() => commit(new Set())} disabled={selection.size === 0}>
+            선택 해제
+          </button>
+        </div>
+      </div>
+
+      <div className="scope__folders" role="group" aria-label="폴더로 고르기">
+        {[null, ...folders].map((name) => {
+          const { total, count } = folderState(name);
+          if (total === 0) return null;
+          return (
+            <button
+              key={name ?? '__none'}
+              type="button"
+              className="filter__chip"
+              aria-pressed={count === total}
+              onClick={() => toggleFolder(name)}
+            >
+              📁 {name ?? '분류 안 됨'} {count > 0 && count < total ? `${count}/${total}` : total}
+            </button>
+          );
+        })}
+      </div>
+
+      {!compact && (
+        <p className="meta">
+          마우스로 누른 채 위아래로 끌면 여러 문서를 한꺼번에 고르거나 풀 수 있어요. 휴대폰에서는 눌러서 하나씩 골라요.
+        </p>
+      )}
+      <ul
+        ref={listRef}
+        className="scope__list"
+        aria-label="문서 목록"
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+      >
+        {ordered.map((doc) => {
+          const checked = selection.has(doc.id);
+          return (
+            <li
+              key={doc.id}
+              data-scope-id={doc.id}
+              className={`scope__item${checked ? ' is-checked' : ''}`}
+              role="checkbox"
+              aria-checked={checked}
+              tabIndex={0}
+              onPointerDown={(event) => onPointerDown(event, doc.id)}
+              onClick={(event) => {
+                // 마우스는 누를 때 이미 반영했고, 손가락 누르기만 여기서 바꿉니다
+                if ((event.nativeEvent as PointerEvent).pointerType !== 'touch') return;
+                const next = new Set(selection);
+                if (checked) next.delete(doc.id);
+                else next.add(doc.id);
+                commit(next);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === ' ' || event.key === 'Enter') {
+                  event.preventDefault();
+                  const next = new Set(selection);
+                  if (checked) next.delete(doc.id);
+                  else next.add(doc.id);
+                  commit(next);
+                }
+              }}
+            >
+              <span className="scope__box" aria-hidden="true">
+                {checked ? '✓' : ''}
+              </span>
+              <span className="scope__title">{doc.title}</span>
+              <span className="scope__folder">{doc.folder ?? '분류 안 됨'}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
@@ -393,17 +675,8 @@ function FolderGlyph() {
   );
 }
 
-function DocItem({
-  doc,
-  query,
-  picked,
-  onTogglePick,
-}: {
-  doc: SavedDocument;
-  query: string;
-  picked: boolean;
-  onTogglePick: () => void;
-}) {
+function DocItem({ doc, query }: { doc: SavedDocument; query: string }) {
+  const navigate = useNavigate();
   const [dragging, setDragging] = useState(false);
   const dday = nearestDday(doc);
   const { tone } = CATEGORY_TONE[doc.category] ?? CATEGORY_TONE.unknown;
@@ -421,7 +694,18 @@ function DocItem({
       }}
       onDragEnd={() => setDragging(false)}
     >
-      <NavLink to={`/archive/${doc.id}`} className={({ isActive }) => `docitem__link${isActive ? ' is-active' : ''}`} draggable={false}>
+      <NavLink
+        to={`/archive/${doc.id}`}
+        className={({ isActive }) => `docitem__link${isActive ? ' is-active' : ''}`}
+        draggable={false}
+        onClick={(event) => {
+          // 이미 열린 문서를 다시 누르면 선택을 풀고 보관함 첫 화면으로 돌아갑니다
+          if (event.currentTarget.classList.contains('is-active')) {
+            event.preventDefault();
+            navigate('/archive');
+          }
+        }}
+      >
         <span className={`docitem__dday${dday?.urgent ? ' is-urgent' : ''}`}>{dday ? dday.label : '참고'}</span>
         <span className="docitem__body">
           <span className="docitem__title">{doc.title}</span>
@@ -436,10 +720,6 @@ function DocItem({
           {snippet && <span className="docitem__snippet">{snippet}</span>}
         </span>
       </NavLink>
-      <label className="docitem__pick" title="여러 문서에 함께 질문할 때 고르세요">
-        <input type="checkbox" checked={picked} onChange={onTogglePick} />
-        <span className="sr-only">{doc.title} </span>질문에 포함
-      </label>
     </li>
   );
 }
@@ -486,7 +766,8 @@ function ArchiveStats({ documents }: { documents: SavedDocument[] }) {
  * 문서를 고르지 않았을 때의 오른쪽 화면: 요약 숫자, 여러 문서에 질문하기, 백업.
  */
 export function ArchiveOverview() {
-  const { documents, picked } = useWorkspace();
+  const { documents, picked, setPicked } = useWorkspace();
+  const folders = useFolders(documents);
   const [backupMessage, setBackupMessage] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
   const { open } = useIntake();
@@ -520,6 +801,7 @@ export function ArchiveOverview() {
           <div className="pane__stats">
             <ArchiveStats documents={documents} />
           </div>
+          <ScopePicker documents={documents} folders={folders} picked={picked} onChange={setPicked} />
           <MultiAsk
             selected={picked
               .map((id) => documents.find((doc) => doc.id === id))
