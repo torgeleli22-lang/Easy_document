@@ -71,7 +71,7 @@ export function MultiAsk({ selected, all }: Props) {
       <p className="meta">
         {selected.length > 0
           ? docs.map((doc) => doc.title).join(' · ')
-          : `문서를 고르지 않으면 최근에 본 문서 ${docs.length}건에서 찾아요. 아래 목록에서 "질문에 포함"을 눌러 고를 수 있어요.`}
+          : `문서를 고르지 않으면 최근에 본 문서 ${docs.length}건에서 찾아요. 위 "질문할 문서 고르기"에서 문서나 폴더를 골라 범위를 좁힐 수 있어요.`}
       </p>
       <AskPanel
         context={context}

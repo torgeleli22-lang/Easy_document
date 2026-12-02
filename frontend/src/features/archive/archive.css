@@ -200,26 +200,6 @@
   padding-left: var(--space-2);
 }
 
-.docitem__pick {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 0.15rem;
-  width: 3.75rem;
-  flex: none;
-  font-size: 0.7rem;
-  color: var(--color-text-muted);
-  text-align: center;
-  cursor: pointer;
-}
-
-.docitem__pick input {
-  width: 1.15rem;
-  height: 1.15rem;
-  accent-color: var(--color-navy-700);
-}
-
 .multi-ask {
   margin-top: var(--space-5);
 }
@@ -715,4 +695,201 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+}
+
+/* ── 펼쳐지는 검색 ─────────────────────────────────── */
+
+.doclist__head {
+  align-items: center;
+}
+
+.doclist__title {
+  margin-right: auto;
+}
+
+.doclist__head {
+  position: relative;
+}
+
+/* 접혀 있을 때는 돋보기 단추만. 펼치면 머리 줄 전체를 덮어 제목·보기 전환을 밀어내지 않습니다 */
+.search-x {
+  background: var(--color-surface-sunken);
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  transition:
+    border-color 0.2s,
+    background 0.2s;
+}
+
+.search-x.is-open {
+  position: absolute;
+  top: var(--space-4);
+  left: var(--space-4);
+  right: var(--space-4);
+  z-index: 5;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  border-color: var(--color-navy-700);
+  box-shadow: var(--shadow);
+  transform-origin: right center;
+  animation: search-open 0.18s ease-out;
+}
+
+/* 펼칠 때 옅게 나타나기만 합니다(모양을 자르면 마우스가 벗어난 것으로 읽혀 닫혀 버림) */
+@keyframes search-open {
+  from {
+    opacity: 0;
+    transform: scaleX(0.96);
+  }
+}
+
+.search-x__bar {
+  display: flex;
+  align-items: center;
+  height: 2.5rem;
+}
+
+/* 검색 범위: 모든 문서 / 특정 문서에서만 (+ 문서·폴더 고르기) */
+.search-x__panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  border-top: 1px solid var(--color-border);
+}
+
+.scope--compact {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.scope--compact .scope__list {
+  max-height: 14rem;
+}
+
+.search-x__icon {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 100%;
+  flex: none;
+  color: var(--color-text-muted);
+  background: none;
+  border: 0;
+  border-radius: 999px;
+}
+
+.search-x__input {
+  width: 0;
+  min-width: 0;
+  padding: 0;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  background: none;
+  border: 0;
+  outline: none;
+  opacity: 0;
+}
+
+.search-x.is-open .search-x__input {
+  flex: 1;
+  padding-right: var(--space-3);
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .search-x.is-open {
+    animation: none;
+  }
+}
+
+/* ── 질문할 문서 고르기 ─────────────────────────────── */
+
+.scope__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.scope__actions {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.scope__folders {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.scope__folders .filter__chip {
+  min-height: 2.25rem;
+  font-size: var(--font-size-xs);
+}
+
+.scope__list {
+  max-height: 18rem;
+  overflow-y: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  /* 마우스로 끌어 고르는 동안 글자가 선택되지 않게 (손가락은 평소처럼 위아래로 밀기) */
+  user-select: none;
+}
+
+.scope__item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 2.75rem;
+  padding: 0 var(--space-3);
+  font-size: var(--font-size-sm);
+  border-bottom: 1px solid var(--color-border);
+  cursor: pointer;
+}
+
+.scope__item:last-child {
+  border-bottom: 0;
+}
+
+.scope__item:hover {
+  background: var(--color-surface-sunken);
+}
+
+.scope__item.is-checked {
+  background: var(--color-navy-050);
+}
+
+.scope__box {
+  display: grid;
+  place-items: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  flex: none;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #fff;
+  border: 2px solid var(--color-border-strong);
+  border-radius: 4px;
+}
+
+.scope__item.is-checked .scope__box {
+  background: var(--color-navy-700);
+  border-color: var(--color-navy-700);
+}
+
+.scope__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.scope__folder {
+  flex: none;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
 }
